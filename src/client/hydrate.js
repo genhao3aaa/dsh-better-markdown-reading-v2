@@ -1,0 +1,299 @@
+/**
+ * Better Markdown Reading v2 — deferred block hydration.
+ *
+ * parseDocument() ships code and math as inert placeholders so the initial
+ * paint never pays for KaTeX or highlight.js. Reader's IntersectionObserver
+ * calls hydrateBlock(el, block) once a block nears the viewport; this module
+ * then typesets math (KaTeX, HTML output only) and highlights code
+ * (highlight.js core + explicitly registered languages), and adds the copy UI.
+ *
+ * Everything is defensive: hydration never throws into React and any failed
+ * formula / grammar falls back to plain text. Calls are idempotent.
+ */
+
+import katex from 'katex'
+import hljs from 'highlight.js/lib/core'
+import javascript from 'highlight.js/lib/languages/javascript'
+import typescript from 'highlight.js/lib/languages/typescript'
+import python from 'highlight.js/lib/languages/python'
+import json from 'highlight.js/lib/languages/json'
+import bash from 'highlight.js/lib/languages/bash'
+import xml from 'highlight.js/lib/languages/xml'
+import css from 'highlight.js/lib/languages/css'
+import markdown from 'highlight.js/lib/languages/markdown'
+import cpp from 'highlight.js/lib/languages/cpp'
+import c from 'highlight.js/lib/languages/c'
+import java from 'highlight.js/lib/languages/java'
+import go from 'highlight.js/lib/languages/go'
+import rust from 'highlight.js/lib/languages/rust'
+import sql from 'highlight.js/lib/languages/sql'
+import yaml from 'highlight.js/lib/languages/yaml'
+import diff from 'highlight.js/lib/languages/diff'
+import { ensureVendorCss } from './vendor-css.js'
+
+// ─────────────────────────────────────────────────────────────────────────────
+// highlight.js registration (explicit, tree-shakeable; unknown lang -> plain)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const REGISTERED = [
+  ['javascript', javascript],
+  ['typescript', typescript],
+  ['python', python],
+  ['json', json],
+  ['bash', bash],
+  ['xml', xml],
+  ['css', css],
+  ['markdown', markdown],
+  ['cpp', cpp],
+  ['c', c],
+  ['java', java],
+  ['go', go],
+  ['rust', rust],
+  ['sql', sql],
+  ['yaml', yaml],
+  ['diff', diff],
+]
+
+for (let i = 0; i < REGISTERED.length; i++) {
+  try { hljs.registerLanguage(REGISTERED[i][0], REGISTERED[i][1]) } catch (_) { /* keep the rest */ }
+}
+
+/** Common fence info aliases -> registered highlight.js language ids. */
+const LANG_ALIASES = {
+  js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', node: 'javascript',
+  ts: 'typescript', tsx: 'typescript',
+  py: 'python', python3: 'python',
+  sh: 'bash', shell: 'bash', zsh: 'bash', console: 'bash', shellscript: 'bash',
+  html: 'xml', xhtml: 'xml', svg: 'xml', htm: 'xml', vue: 'xml',
+  md: 'markdown', mkd: 'markdown', mdx: 'markdown',
+  h: 'c', 'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', 'h++': 'cpp',
+  golang: 'go', rs: 'rust', yml: 'yaml', patch: 'diff',
+  jsonc: 'json', json5: 'json',
+  scss: 'css', less: 'css', postcss: 'css',
+  text: '', plaintext: '', plain: '', txt: '', none: '',
+}
+
+function resolveLanguage(lang) {
+  if (!lang) return ''
+  let key = String(lang).toLowerCase().trim()
+  if (!key) return ''
+  if (Object.prototype.hasOwnProperty.call(LANG_ALIASES, key)) key = LANG_ALIASES[key]
+  if (!key) return ''
+  try { return hljs.getLanguage(key) ? key : '' } catch (_) { return '' }
+}
+
+/** Highlight raw code; returns HTML string or null for plain/unknown/failure. */
+function highlightCode(raw, lang) {
+  const canonical = resolveLanguage(lang)
+  if (!canonical) return null
+  try {
+    return hljs.highlight(raw, { language: canonical, ignoreIllegals: true }).value
+  } catch (_) {
+    return null
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Math hydration
+// ─────────────────────────────────────────────────────────────────────────────
+
+const KATEX_OPTIONS = {
+  throwOnError: true,
+  strict: 'ignore',
+  trust: false,
+  output: 'html', // HTML only: ~half the DOM nodes of htmlAndMathml; aria-label keeps the TeX readable
+  macros: { '\\RR': '\\mathbb{R}', '\\NN': '\\mathbb{N}', '\\ZZ': '\\mathbb{Z}' },
+}
+
+function hydrateMathNode(node) {
+  if (!node || node.classList.contains('is-hydrated')) return
+  const tex = node.getAttribute('data-v2-tex')
+  const displayMode = node.classList.contains('v2-math-block') || node.getAttribute('data-v2-display') === '1'
+  if (typeof tex !== 'string' || tex === '') {
+    node.classList.add('is-hydrated', 'v2-math-fallback')
+    return
+  }
+  try {
+    katex.render(tex, node, Object.assign({}, KATEX_OPTIONS, { displayMode }))
+    node.classList.add('is-hydrated')
+    try {
+      node.setAttribute('role', 'math')
+      node.setAttribute('aria-label', tex)
+    } catch (_) {}
+  } catch (_) {
+    try {
+      node.textContent = tex
+      node.classList.add('is-hydrated', 'v2-math-fallback')
+    } catch (__) {}
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Code hydration + copy button
+// ─────────────────────────────────────────────────────────────────────────────
+
+const COPIED_RESET_MS = 1400
+
+function showCopyState(button, ok) {
+  if (!button) return
+  try {
+    if (button.__v2CopyTimer) { clearTimeout(button.__v2CopyTimer); button.__v2CopyTimer = 0 }
+    button.classList.toggle('is-copied', !!ok)
+    button.textContent = ok ? 'Copied' : 'Copy'
+    button.__v2CopyTimer = setTimeout(function () {
+      button.__v2CopyTimer = 0
+      try {
+        button.classList.remove('is-copied')
+        button.textContent = 'Copy'
+      } catch (_) {}
+    }, COPIED_RESET_MS)
+  } catch (_) {}
+}
+
+/** Fallback copy for non-secure contexts / missing async clipboard API. */
+function legacyCopy(text) {
+  try {
+    if (typeof document === 'undefined' || !document.body) return false
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.top = '0'
+    area.style.left = '-9999px'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    try { area.focus(); area.select() } catch (_) {}
+    try { area.setSelectionRange(0, area.value.length) } catch (_) {}
+    let ok = false
+    try { ok = document.execCommand('copy') } catch (_) { ok = false }
+    try { document.body.removeChild(area) } catch (_) {}
+    return !!ok
+  } catch (_) {
+    return false
+  }
+}
+
+function copyCode(raw, button) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      let promise = null
+      try { promise = navigator.clipboard.writeText(raw) } catch (_) { promise = null }
+      if (promise && typeof promise.then === 'function') {
+        promise.then(function () { showCopyState(button, true) }, function () { showCopyState(button, legacyCopy(raw)) })
+        return
+      }
+    }
+    showCopyState(button, legacyCopy(raw))
+  } catch (_) {
+    try { showCopyState(button, false) } catch (__) {}
+  }
+}
+
+function hydrateCodeBlock(pre, block) {
+  if (!pre || pre.hasAttribute('data-v2-code-hydrated')) return
+  const code = pre.querySelector('code.v2-code-raw') || pre.querySelector('code')
+  if (!code) {
+    try { pre.setAttribute('data-v2-code-hydrated', '1') } catch (_) {}
+    return
+  }
+  // Raw text is available before highlighting and stays identical afterwards
+  // (highlight.js only wraps it in spans), so capture it for the clipboard.
+  const raw = code.textContent == null ? '' : code.textContent
+  let lang = pre.getAttribute('data-v2-lang') || ''
+  if (!lang && block && block.type === 'code' && block.lang) lang = block.lang
+  lang = String(lang || '').trim().toLowerCase()
+
+  try {
+    const highlighted = highlightCode(raw, lang)
+    if (highlighted != null) {
+      code.innerHTML = highlighted
+      code.classList.add('hljs')
+    }
+  } catch (_) { /* plain raw code remains */ }
+
+  if (lang) {
+    try {
+      if (!pre.querySelector('.v2-code-lang')) {
+        const label = document.createElement('span')
+        label.className = 'v2-code-lang'
+        label.textContent = lang
+        pre.appendChild(label)
+      }
+    } catch (_) {}
+  }
+
+  try {
+    if (!pre.querySelector('.v2-copy')) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'v2-copy'
+      button.setAttribute('aria-label', 'Copy code')
+      button.textContent = 'Copy'
+      button.addEventListener('click', function () { copyCode(raw, button) })
+      pre.appendChild(button)
+    }
+  } catch (_) {}
+
+  try { pre.setAttribute('data-v2-code-hydrated', '1') } catch (_) {}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Public API
+// ─────────────────────────────────────────────────────────────────────────────
+
+const HYDRATED_ATTR = 'data-v2-hydrated'
+
+/**
+ * True once hydrateBlock() has completed for this wrapper. Also tolerates
+ * React replacing the wrapper's innerHTML: if unhydrated math/code nodes are
+ * present again, the block is reported as not hydrated so Reader re-observes it.
+ */
+export function isBlockHydrated(el) {
+  try {
+    if (!el || el.nodeType !== 1) return false
+    if (!el.hasAttribute(HYDRATED_ATTR)) return false
+    if (el.querySelector('.v2-math-block:not(.is-hydrated), .v2-math-inline:not(.is-hydrated), pre.v2-code:not([data-v2-code-hydrated])')) return false
+    return true
+  } catch (_) {
+    return false
+  }
+}
+
+/**
+ * Hydrate every math placeholder + code block inside a block wrapper.
+ * Idempotent; never throws; safe to call on plain blocks (no math/code).
+ * @param {Element} el block wrapper (`.v2-block`)
+ * @param {object} [block] parsed block object (used as a lang fallback)
+ * @returns {boolean} true when the block is (now) hydrated
+ */
+export function hydrateBlock(el, block) {
+  if (!el || el.nodeType !== 1) return false
+  try {
+    if (isBlockHydrated(el)) return true
+    try { ensureVendorCss() } catch (_) {}
+
+    let mathNodes = null
+    try { mathNodes = el.querySelectorAll('.v2-math-block, .v2-math-inline') } catch (_) { mathNodes = null }
+    if (mathNodes) {
+      for (let i = 0; i < mathNodes.length; i++) {
+        try { hydrateMathNode(mathNodes[i]) } catch (_) {}
+      }
+    }
+
+    let codeNodes = null
+    try { codeNodes = el.querySelectorAll('pre.v2-code') } catch (_) { codeNodes = null }
+    if (codeNodes) {
+      for (let i = 0; i < codeNodes.length; i++) {
+        try { hydrateCodeBlock(codeNodes[i], block) } catch (_) {}
+      }
+    }
+
+    el.setAttribute(HYDRATED_ATTR, '1')
+    return true
+  } catch (_) {
+    try { el.setAttribute(HYDRATED_ATTR, '1') } catch (__) {}
+    return false
+  }
+}
+
+export default { hydrateBlock, isBlockHydrated }

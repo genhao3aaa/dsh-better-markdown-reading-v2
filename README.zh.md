@@ -1,0 +1,199 @@
+# Better Markdown Reading v2 · 精读 2
+
+[English](README.md) | **中文**
+
+> 为 **DeepSeek Harness（DSH）** 右侧文档预览从零重写的 Markdown 长文阅读器：自己解析、自己排版、用浏览器原生 `content-visibility` 虚拟化，滚动路径没有 React 重渲染，也没有吸顶工具栏。
+
+v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` 把文档解析成顶层块，只渲染轻量块外壳，把 KaTeX 公式和 highlight.js 代码高亮推迟到块接近视口时才做。目标很直接：**打开快、滚动稳、排版耐看**。v1 的批注、问 Agent、目录内公式和吸顶工具栏都不在 v2 范围内；这是有意的取舍。
+
+- 当前版本：**2.0.0**（DSH 0.3.x；`engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`）
+- 许可证：MIT · 零运行时依赖（客户端依赖全部打进 `lib/client.js`）
+- 架构说明：[docs/DESIGN.md](docs/DESIGN.md) · 实现契约：[docs/SPEC.md](docs/SPEC.md)
+
+## 亮点
+
+- **长文轻装**：一个 436,764 B 的基准文档（163 个标题、40 个代码块、194 个公式）在解析阶段只产生 878 个块外壳；屏幕外的块交给 `content-visibility: auto` 跳过布局与绘制，首屏不运行 194 次 KaTeX，也不运行 highlight.js。隔离环境实测阅读器 DOM 约 3,000 节点（水合后 3,340–3,548），旧版约 40,000。
+- **滚动路径干净**：`scroll` 事件被动监听 → 一次 `requestAnimationFrame` → 直接写进度条 `transform`，**不调用 React setState**。当前章节由 `IntersectionObserver` 稀疏更新；目录、搜索、设置、提示、进度条全部是 `position: fixed` 的 `document.body` portal，滚动正文时不存在吸顶布局。
+- **舒服的排版**：暖纸（纸感）默认主题，另备暖褐、素白、墨夜；无衬线 / 衬线两种正文字体，字号 14–24 px、行距 1.5–2.2、版心 600–980 px，所有主题正文对比度均通过 WCAG AA 校验（≥ 4.5:1）。
+- **目录 + 全文查找 + 键盘**：点击目录跳转并高亮目标块；查找按字面量、大小写不敏感、逐块匹配，Enter / Shift+Enter 逐条跳转；`Ctrl/⌘+F`、`/`、`Esc` 全键盘可用。
+- **流式友好**：流式追加时 160 ms 尾部防抖（最长等待 420 ms）合并重解析；重解析期间保留上一版块，不闪空白；文本未变绝不重复解析。
+- **按需数学与代码**：`$…$` / `$$…$$` 公式与代码块只在进入视口前 600 px 观察带后排队，用户滚动停下约 380 ms 才用 KaTeX / highlight.js 水合，并按 ≤5 ms 时间片分批执行（屏幕内块优先于缓冲带，每个时间片最多水合一个含公式 / 代码的块）；带语言标签与一键复制（含降级方案）。未知语言保持纯文本，公式出错回退为 TeX 原文，绝不把异常抛进 React 渲染。
+- **安全与克制**：`html: false`（原始 HTML 一律转义）、外链一律 `target="_blank" rel="noreferrer noopener"`、图片懒加载；没有网络请求、没有遥测、不读取或改写源文件；只有阅读偏好写入 `localStorage`。
+
+## 安装
+
+### 在 DSH 中从本地目录安装
+
+1. 取得本项目目录（例如 `D:\dsh_reading_v2`）。仓库内已带构建产物 `lib/index.js` 与 `lib/client.js`，可直接使用；若改过源码，先运行 `node scripts/build.mjs` 重新构建。
+2. 打开 DSH 的 **插件 / Plugins** 页面，选择 **添加插件 / Add plugin**，然后选中这个本地目录。
+3. 确认 bundle 行与 `better-markdown-reading-v2` 插件行均已启用（如果查看器列表里仍显示内置 Markdown，请检查该行）。
+4. 在右侧预览中打开任意 `.md` 或 `.markdown` 文件；它应由「**精读 2**」渲染。预览的查看器菜单可在「精读 2」与内置 Markdown 之间切换。
+
+> 本地目录安装是**链接检出目录**：修改源码后重新执行 `node scripts/build.mjs`，再让插件重新加载或刷新 DSH 页面即可。修改 `lib/` 不会自动生效到已经打开的页面。安装前不需要在项目里安装运行时依赖。
+
+### 从源码构建与检查
+
+需要 Node.js 20+（检查脚本在 Node 24 上验证）与 npm（或 pnpm）。
+
+```sh
+npm install                      # 仅安装构建/检查所需的 devDependencies
+node scripts/build.mjs           # 生成 lib/index.js + lib/client.js（内嵌 styles.css）
+node scripts/check.mjs           # 零测试框架依赖的完整检查
+node scripts/build.mjs --watch   # 监听源码变化并重建
+```
+
+也可以用 `npm run build`、`npm run build:watch`、`npm run check` / `npm test`。运行时不需要 `node_modules`：`lib/client.js` 已打包 markdown-it、KaTeX、highlight.js（含 core 语言）与样式；React / ReactDOM 使用宿主提供的外部依赖，没有任何 `@deepseek-ai/*` 运行时导入。
+
+## 功能
+
+### 阅读排版与主题
+
+- **四套阅读主题**，全部用 CSS 自定义属性驱动：**纸感**（`paper`，暖纸）、**暖褐**（`sepia`）、**素白**（`light`）、**墨夜**（`dark`）。dock 上的主题按钮按此顺序轮换，设置面板里可直接点选。
+- **排版可调**：正文字号 14–24 px、行距 1.5–2.2、版心宽度 600–980 px（每档 20 px）、正文字体「无衬线 / 衬线」；「恢复默认」一键回到 17 px / 1.8 / 760 / 无衬线。
+- **自动记忆**：设置保存在当前浏览器 profile 的 `localStorage`（键 `dsh.bmr.v2.settings`），跨文档、跨会话复用；存储不可用、配额满或 JSON 损坏时安全回退到默认值并提示。
+- **报道式头部**：标题取自文档地址（没有地址时回退到第一个标题），下方显示估算字数、预计阅读分钟数、标题数；流式生成时显示「生成中…」；文末有「完」标记。
+- **空状态**：空文档 / 仅 frontmatter 的文档显示「暂无内容」，不渲染工具栏；标题、正文与目录区域都带中英文界面文案（按 `navigator.language` 自动选择 zh / en）。
+- **响应式**：版心宽度取 `min(100%, var(--v2-content-width))`；在 1440×900 和约 600 px 宽的右侧预览栏都能舒适阅读；浮层锚定在预览窗格（`--v2-pane-left/width/right`），不会按整窗乱飘。
+- **无障碍**：进度条带 `role="progressbar"` 与 `aria-valuenow`（仅在整数百分比变化时写入）；面板是带 `aria-label` 的 `role="dialog"`；dock 按钮有 `aria-expanded`/`aria-pressed`；toast 为 `role="status"`；支持 `prefers-reduced-motion`（跳转改为瞬时）与 `:focus-visible`。
+- **Markdown 支持**：GFM 表格、删除线、任务列表复选框（只读）、标题 h1–h6、段落、引用、有序 / 无序 / 嵌套列表、分隔线、行内代码、图片、链接、加粗 / 斜体、自动链接（`linkify`）；YAML frontmatter 被剥离，不计入正文与统计；原始 HTML 一律转义显示。
+
+### 数学公式与代码块
+
+- **公式（KaTeX）**：行内 `$…$` 与块级 `$$…$$` 在解析阶段只输出占位符（`data-v2-tex` 带原始 TeX，block 的 `text` 也包含原始 TeX，因此可被全文查找命中）。块进入视口 600 px 内才调用 `katex.render`，输出 HTML + `aria-label` 原文。支持行内 `$$…$$`、多行块公式、转义美元符；像 `$5`、`$x$2` 这类金额/边界写法保持普通文本。
+- **代码（highlight.js core）**：注册的常见语言包括 javascript、typescript、python、json、bash/shell、xml/html、css、markdown、cpp、c、java、go、rust、sql、yaml、diff 及常见别名（`js`、`ts`、`sh`、`py`、`yml`…）。未知语言保持纯文本；语言标签与 Copy 按钮在块水合时添加。
+- **按需水合**：水合范围固定为视口外 600 px 的观察带。观察器只把命中的块按到视口距离排队（屏幕内块优先）；滚动停下约 380 ms 后，先按当下视口位置重排一次队列（滚动中早已划过的块可能在屏幕外），再以 ≤5 ms 时间片逐个调用 `hydrateBlock`，且每个时间片最多水合一个含公式 / 代码的块（普通文本块可连续水合）；只有用户滚动输入（wheel / touch / 拖动滚动条 / 翻页导航键）才会重置空闲计时，用户输入期间暂停、停稳后补齐；内容可见性测量、滚动锚定或程序化滚动引起的 `scroll` 事件不会阻塞水合；静态打开时立即开始。每个块只水合一次（`isBlockHydrated` 幂等）。水合失败有逐节点 `try/catch`，公式回退成 TeX 原文，代码回退成未高亮代码。
+- **复制**：点击 Copy 复制原始代码文本（不是高亮后的 HTML），成功后按钮显示 `Copied` 并加 `is-copied` 约 1.4 秒；优先用 `navigator.clipboard`，不可用时退回隐藏 `textarea` + `execCommand('copy')`。语言标签显示的是小写语言名（别名会归一到实际高亮语言）。
+- **没有预渲染**：解析结果里不会出现 KaTeX DOM 或 `hljs` 标记；这些只会在块靠近视口时出现。
+
+### 目录与阅读统计
+
+- 目录由 h1–h6 生成，按层级缩进（`v2-outline-level-1…6`）；点击条目平滑跳转到对应块并闪一下目标块，同时立即把该标题标记为当前项，然后关闭目录。
+- 当前标题由独立 `IntersectionObserver` 维护（观察带 `rootMargin: -8% 0px -82% 0px`，取最靠上的命中标题），**只有 id 真的变化时才 setState**；目录关闭时也会继续维护，重新打开直接定位到当前项。跳转动画期间目标标题保持激活，滚轮、触摸或翻页键会解除锁定。
+- 没有标题时显示「此文档没有标题」，不渲染空列表；没有匹配或空查询有对应提示。
+- 统计公式：`units = words + cjk`；`words` 是 ASCII 字母连续段（词内撇号如 `don't` 连成一个词，数字、连字符、标点会拆分）；`cjk` 统计 CJK 统一表意文字（每字 1 个）；`minutes = max(1, ceil(cjk / 350 + words / 220))`。统计只算可见正文（标题、段落、列表、表格、引用，含行内代码），**不计** frontmatter、围栏代码、块级公式、行内 TeX 与图片 alt。
+
+### 全文查找
+
+- `Ctrl/⌘+F` 或 `/` 打开查找面板并聚焦输入框；`/` 只在非输入状态下生效（不会抢聊天框、终端等的输入）；在宿主其他输入框里按 `Ctrl/⌘+F` 也不会被阅读器抢走。
+- 输入即查找：`findMatches(blocks, query)` 对每个块的纯文本做**字面量、大小写不敏感、非重叠、从左到右**的匹配，查询首尾空白会被去掉；空查询不返回结果。正则元字符（`.`、`+`、`(`、`$`…）按普通字符处理，CJK 也能查。
+- 搜索范围包括代码块原文与公式 TeX 原文，但**不包括** Markdown 链接目标地址与 HTML 属性；不匹配跨块短语。
+- 面板显示全部命中数；结果列表最多渲染前 60 条（DOM 保护），其余仍可通过 Enter / 下一处逐条跳转；输入新查询自动跳到第一处。
+- 跳转：点击结果会跳到对应块并闪烁，查找面板保持打开；`Esc` 关闭面板并把焦点还回 dock 按钮；点击面板外也会关闭。
+
+### 设置面板
+
+- 主题卡片（4 套）、字号滑杆、行距滑杆、版心宽度滑杆、正文字体分段按钮、恢复默认。
+- 每次修改即时应用（`buildCssVars` 输出 `--v2-*` 变量，作用于 `.v2-reader` 并镜像到 `<html>` 供 portal 使用），并写入 `localStorage`；写入失败用 toast 明示，不会假装保存成功。
+
+## 键盘与鼠标
+
+| 操作 | 结果 |
+| --- | --- |
+| `Ctrl+F` / `⌘F` | 打开并聚焦文档查找（阅读器 / 面板 / dock 内；不抢宿主其他输入框） |
+| `/` | 不在输入框时打开查找 |
+| `Enter` / `Shift+Enter`（查找输入框内） | 下一处 / 上一处匹配，并跳转 + 闪烁目标块 |
+| `Esc` | 关闭当前面板；焦点回到对应 dock 按钮。没有面板打开时交给宿主处理（例如关闭预览） |
+| 点击 dock：目录 / 搜索 / 主题 / 设置 | 打开面板、轮换主题或打开设置 |
+| 点击目录项 | 跳到对应块、闪烁约 1.2 秒并关闭目录；平滑滚动跟随 reduced-motion |
+| 点击搜索结果 | 跳到对应块并闪烁；查找面板保持打开，方便继续 Enter 步进 |
+| 点击面板外 | 关闭面板 |
+| 点击代码块 `Copy` | 复制原始代码，按钮短暂变为 `Copied` |
+
+## 性能设计
+
+完整的取舍见 [docs/DESIGN.md](docs/DESIGN.md)。要点：
+
+1. **解析一次**：稳定的文本在 `useLayoutEffect` 中立即解析；流式更新走 160 ms 尾部防抖 + 420 ms 最大等待；相同文本复用解析缓存，Reader 也跳过未变化文本；全局复用一个 markdown-it 实例。
+2. **块即虚拟化单位**：顶层 Markdown 块 → 878 个 `.v2-block` 包装器（每个里面是解析好的 HTML 字符串）→ `content-visibility: auto` + `contain-intrinsic-size: auto <估算>`。CSS 先按块类型给出基线估算（heading 56 / code 240 / math 96 / table 220 / list 120 / blockquote 120 / hr 40 px）；Reader 再按当前字号、行距、版心列宽和块内容（文字长度、代码行数、列表项数、表格行数）用 `estimateBlockHeight()` 算出更贴近真实高度的估算并内联到每个包装器，减少首次测量前的滚动条 / 进度漂移。在 436 KB 基准长文上，逐块估算给出的初始 `scrollHeight` 约 228.8k px，真实高度约 223.5k px（约 +2.4%），比纯类型估算接近得多。浏览器自己跳过屏幕外块的布局、绘制与命中测试；没有虚拟列表窗口、没有回收导致的白屏。
+3. **按需、分片水合**：`IntersectionObserver`（根为宿主 scroller，`rootMargin: 600px 0px`）只把接近视口的块排队；滚动停下约 380 ms 后（静态打开立即）按当下视口位置重排队列，并以 ≤5 ms 时间片调用 `hydrateBlock`，屏幕内块优先于 overscan 缓冲，每个时间片最多水合一个含公式 / 代码的块；仅用户滚动输入（wheel / touch / 拖动滚动条 / 翻页导航键）会重置空闲计时，用户输入期间暂停，程序化滚动或锚定不阻塞水合；远处 194 个公式与 40 个代码块在首屏保持轻量占位。
+4. **滚动零 React 状态**：被动 `scroll` → rAF → 直接写 `progressFill.style.transform`；`aria-valuenow` 只在整数百分比变化时改；没有吸顶元素，没有任何布局读取在滚动处理器里。
+5. **当前章节稀疏提交**：独立 `IntersectionObserver` + 函数式 `setActiveId`，相同 id 返回旧值不触发渲染；目录是 fixed portal，该状态变化不会影响正文布局。
+6. **浮层不占位**：进度条、dock、目录 / 搜索 / 设置面板、toast 全部 `createPortal(…, document.body)` + `position: fixed`；`scripts/check.mjs` 会拒绝任何 `position: sticky` 或丢失 `content-visibility` 的回归。
+7. **流式不闪空**：重解析提交前继续显示上一版块；切换文档时清理查询、高亮、面板、计时器等瞬时状态，不强制改动宿主滚动位置。
+
+### 实测（bench-dev 最终基准）
+
+环境：隔离 DSH Web（端口 59650）+ headless Edge 159、1440×900、3 次重复（18 次运行）、436,764 B 长文、0 页面错误；冻结构建 `lib/client.js` 1,149,060 B（sha256 `6fbfdf46…`）。原始结果：`bench/out/final-6FBFDF46/`；报告：[docs/BENCHMARKS.md](docs/BENCHMARKS.md)（开发副本 `team-v2/bench-report.md`）。
+
+| 项目 | 最终实测 |
+| --- | --- |
+| 冷开（完整刷新） | wall 1,130 ms（含宿主启动）；795.5 ms 到阅读器 + 163 标题；settled 1,089 ms |
+| 软开（宿主已加载，切回文档） | wall 497 ms；171 ms 到阅读器 + 163 标题；settled 462 ms |
+| 5 s 原生滚轮 rAF p99 | burst 12.5 ms / rapid 12.5 ms / 打开大纲 burst 16.7 ms / rapid 15.5 ms；单轮 max ≤ 22.5 ms；>50 ms 帧 0；Long Task 0；LoAF 0（12 轮滚轮运行） |
+| 阅读器 DOM 节点 | 3,003（水合后 3,340–3,548）；旧版约 40,000 |
+| 水合 | 滚动进行中新增 0；停下后 11–17 次小切片（≤5 ms 预算、每切片 ≤1 个重块）；初始 `scrollHeight` 228,848 px（无逐块估算时 84,330 px） |
+| 5 s 滚轮期间布局 | 42–48 次（`content-visibility` 揭示近视口块）；**未达到 SPEC ≤8 目标**；关闭 CV 的消融更差（9–10 次长任务、p99 66 ms），因此保留 CV auto；详见报告 |
+
+**边界**：冷开 >600 ms（含完整宿主启动）未达 SPEC 首开目标，软开 462–497 ms 达标；打开大纲的 burst p99 中位 16.7 ms 略高于 <16 ms 拉伸目标（无长任务、无 >50 ms 帧）；滚动期布局次数高于 ≤8 是保留 `content-visibility: auto` 的代价（无长任务、无 >50 ms 帧）。功能验证（打开/计数、194 KaTeX、40 代码 + 复制、大纲、搜索、主题、设置、键盘、流式、水合等）的逐项结果与已知边界见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)，README 不重复；初测 57/59 中的 2 项失败已由复测 4/4 证实为测试用例假设问题（小文档未滚到代码 / 公式块、程序化 click 无用户激活），不是产品缺陷。
+
+## 架构
+
+```
+content.text
+  │  settled: immediate; streaming: 160 ms trailing / 420 ms max wait
+  ▼
+parseDocument(text) ──► blocks[{ id, index, type, html, text, level?, lang? }]
+                        headings[{ id, level, text, blockIndex }]
+                        stats{ words, cjk, units, minutes }
+  ├─► BlockList (React.memo): 每块一个 .v2-block + dangerouslySetInnerHTML
+  │      └─ IntersectionObserver (600px overscan) ─► hydrateBlock(el, block)
+  │             └─ KaTeX / highlight.js / 语言标签 / Copy（每块一次，错误不外抛）
+  ├─► headings ─► OutlinePanel（fixed portal）
+  ├─► stats ─► .v2-stats；findMatches(blocks, query) ─► SearchPanel + 跳转/闪烁
+  └─► .v2-progress（fixed portal）：passive scroll → rAF → fill.style.transform
+```
+
+| 模块 | 职责 |
+| --- | --- |
+| [src/client/parser.js](src/client/parser.js) | `parseDocument` / `findMatches`：markdown-it、frontmatter 剥离、公式与代码占位、标题、纯文本投影、统计、查找 |
+| [src/client/hydrate.js](src/client/hydrate.js) | `hydrateBlock` / `isBlockHydrated`：KaTeX、highlight.js core 语言、语言标签、Copy 按钮、错误降级 |
+| [src/client/Reader.jsx](src/client/Reader.jsx) | 文档壳、解析调度、两个 IntersectionObserver、进度 rAF、跳转/闪烁、查找与键盘状态、进度条 portal |
+| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock`、`OutlinePanel`、`SearchPanel`、`SettingsPanel`、`Toast`（全部 fixed portal） |
+| [src/client/settings.js](src/client/settings.js) | 4 套主题、默认设置、范围钳制、localStorage 安全读写、`buildCssVars` |
+| [src/client/icons.jsx](src/client/icons.jsx) | 手绘 24 px 内联 SVG 图标，无图标依赖 |
+| [src/client/vendor-css.js](src/client/vendor-css.js) | 水合后的 highlight.js token 配色（用 `--v2-syn-*` 变量适配主题），按需注入 `<style>` |
+| [src/client/styles.css](src/client/styles.css) | 文章排版、主题、`content-visibility`、fixed chrome、响应式与 reduced-motion |
+| [src/client/index.jsx](src/client/index.jsx) | 注册 `md/markdown` 文档查看器与 `sidebar.right.tab.document` 渲染器，导出 `Reader` |
+| [src/index.js](src/index.js) | Host 侧空插件标记（name + 空 apply），无运行时逻辑 |
+| [scripts/build.mjs](scripts/build.mjs) | esbuild：host 入口 `lib/index.js` 与包裹 CJS 的 `lib/client.js`（CSS 嵌入 `meta()`） |
+| [scripts/check.mjs](scripts/check.mjs) | 零测试依赖的清单 / 构建 / 安全守卫 / CSS / 解析器 / 设置 / 文档检查 |
+
+设计上的更多解释、失败模式与「为什么不这样做」见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+## 开发与验证
+
+```sh
+npm install
+node scripts/build.mjs
+node scripts/check.mjs
+```
+
+`node scripts/check.mjs` 需要 Node 24（使用内置 `node:assert`/`node:vm`/`node:test` 之外零测试框架；通过 ES module 直接导入 `parser.js`、`hydrate.js`、`settings.js`，所以运行前需 `npm install` 安装 markdown-it / katex / highlight.js）。它检查：
+
+- **打包清单**：`package.json` 身份、`exports` 目标存在性、`files` 覆盖、npm scripts、`engines`、`cordis.patch.yml`、`dsh` bundle/client 注入、零运行时依赖、构建产物新鲜度；
+- **构建产物**：`lib/client.js` 用 `vm.Script` 编译；在 `vm` 沙箱里执行 `window.__ModuleLoader__.load` 注册并取出内嵌 CSS 与 `src/client/styles.css` 逐字符比对；`lib/index.js` 作为 ESM 导入并断言导出；bundle 的外部 `require` 白名单；
+- **架构守卫**：全仓库扫描禁止 `MarkdownText` / `dsh-client-ui-primitives` / `Shiki`；客户端源码 import 白名单（只允许本地模块与 react / katex / highlight.js / markdown-it，禁止 `@deepseek-ai/*`）；`position: sticky` 零出现；`content-visibility: auto` 与 7 类块基线估算值，以及 Reader 的逐块高度估算（`estimateBlockHeight` / 内联 `containIntrinsicSize`）；固定定位的进度条 / dock / 面板 / toast；CSS 契约类与 reduced-motion；
+- **解析器**：内联夹具（块序列、ID、标题 ID、公式 / 代码占位、任务列表、表格、链接 / 图片、转义、frontmatter、统计公式、字面量查找）与 436 KB 基准夹具（878 块、163 标题、40 代码块、194 个公式占位、58,153 词 / 265 分钟、`consensus` 1583 处 / `the` 4198 处等）；`findMatches` 大小写、非重叠、逐块、CJK、原文切片、snippet、代码 / 公式可搜索与链接目标不可搜索；
+- **设置**：`DEFAULT_SETTINGS` 精确值、四主题完整 token 与 WCAG AA 对比度、`buildCssVars` 变量、范围钳制、localStorage 往返、损坏 JSON / 抛错存储回退；
+- **文档与资产**：README.zh.md / README.md / DESIGN.md 必要章节与本地链接可达、MIT LICENSE、自包含 36×36 的 icon.svg。
+
+Reader 还暴露只读的 `window.__V2_BENCH__` 遥测（水合排队 / 时间片耗时、进度写入、滚动事件计数），供 `bench/` 与 devtools 读取，卸载时清理。
+
+浏览器行为（真实 DSH Web、滚动 rAF、布局、交互、截图、流式、文档切换）由 `bench/` 下独立的隔离环境基准负责，不在 `check.mjs` 里假装测试。基准不会碰正在使用的 59723 会话。
+
+## 数据、隐私与已知限制
+
+- **全部本地**：没有网络请求、没有第三方服务、没有遥测；文档内容只在当前页面内存中解析与显示；阅读设置只写当前 profile 的 `localStorage`（`dsh.bmr.v2.settings`）。插件不读取、不修改源 Markdown 文件。
+- **原始 HTML 不执行**：`html: false`，尖括号与 & 会被转义；外链新标签页 + `noopener`；图片可指向文档提供的地址（与普通 Markdown 阅读器一致，图片由浏览器加载）。
+- **没有 v1 功能**：批注 / 高亮 / 选区问 Agent / 原位查找高亮 / 目录内公式 / 吸顶工具栏 / 当前章节标签 / 自定义主题与字体全部不包含在 v2。目录和搜索结果只会跳转并闪烁目标块，不做正文内文本高亮。
+- **查找边界**：字面量、逐块、非重叠；不支持正则与跨块短语；链接 URL 不参与；最多渲染前 60 条结果（总数与逐条跳转不受限）；结果列表只渲染前 60 条，超出部分通过 Enter / 下一处继续跳转。
+- **性能边界**：冷开含宿主完整启动约 1.1 s（到阅读器约 0.8 s），软开约 0.5 s；5 s 快速滚轮期间 42–48 次 `content-visibility` 布局高于 SPEC ≤8 目标，但没有 >50 ms 的帧、Long Task 或 LoAF；关闭 CV 的消融更差，故保留 CV auto。详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
+- **按需渲染边界**：公式与代码在块进入视口前 600 px 观察带前是占位符；水合在用户滚动输入期间暂停，停下约 380 ms 后按 ≤5 ms 时间片（每个时间片最多一个含公式 / 代码的块）补齐，因此快速滚动时占位可能保持到停止后。缺少 `IntersectionObserver` 时不会水合（DSH Web 基于 Chromium，具备该能力）。`content-visibility` 的块高度在首次测量前使用逐块估算值（由字号 / 行距 / 列宽 / 内容量推导，通常很接近真实高度，但仍是估算），快速跳到未测量区域时滚动条或进度可能轻微归位；目录与查找跳转会在停下后校正一次。
+- **解析在主线程**：单次解析是同步的 markdown-it；160 ms 防抖避免流式每个 token 都重解析，但极大的单次更新仍会在主线程花一次解析时间。没有 Worker。
+- **语言与字体**：只内建 2 种正文字体、4 套主题；不做自定义字体 / 自定义底色；未知代码语言不高亮；复制依赖 clipboard 或 `execCommand` 降级；水合后才出现语言标签与 Copy 按钮。行内公式按单行解析，跨行行内公式请用块级 `$$…$$`。
+- **文档类型**：只注册 `.md` / `.markdown`；YAML frontmatter 会被剥离（不显示原文）；没有脚注 / 目录 / mermaid / HTML 透传扩展；数学只支持 `$…$` / `$$…$$` 定界符（不支持 `\(…\)`、`\[…\]`）。
+- **安装形态**：本地目录安装链接检出目录，重建后需让插件重载或刷新页面。插件管理页的 bundle 行使用包名与 `description` 作为回退显示（未导出 `./locale/*.json` 本地化元数据）；查看器标题为「精读 2」。
+
+## 许可
+
+[MIT](LICENSE) © 2026 Better Markdown Reading v2 contributors。

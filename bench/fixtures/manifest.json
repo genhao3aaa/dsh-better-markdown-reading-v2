@@ -1,0 +1,82 @@
+{
+  "generatedAt": "2026-12-24T08:21:54.357Z",
+  "generator": "make-fixtures.mjs",
+  "note": "long-annotated.md is byte-identical to long-doc.md; annotations are seeded in localStorage per document key.",
+  "files": {
+    "long-doc.md": {
+      "bytes": 436764,
+      "lines": 2656,
+      "headings": {
+        "h1": 1,
+        "h2": 11,
+        "h3": 121,
+        "h4": 30
+      },
+      "sha256": "1ac8e642c50600e32395a3f14b37d6fb3c730679e6b6901c7af8581af11af9d3",
+      "occurrences": {
+        "consensus": 1703,
+        "the": 3867
+      }
+    },
+    "long-annotated.md": {
+      "bytes": 436764,
+      "lines": 2656,
+      "headings": {
+        "h1": 1,
+        "h2": 11,
+        "h3": 121,
+        "h4": 30
+      },
+      "sha256": "1ac8e642c50600e32395a3f14b37d6fb3c730679e6b6901c7af8581af11af9d3",
+      "occurrences": {
+        "consensus": 1703,
+        "the": 3867
+      }
+    },
+    "small-doc.md": {
+      "bytes": 7467,
+      "lines": 63,
+      "headings": {
+        "h1": 1,
+        "h2": 2,
+        "h3": 2,
+        "h4": 0
+      },
+      "sha256": "476455c49e9caa2e4452e0d6da6cba60926d57653d66979295c31b0363a83331",
+      "occurrences": {
+        "consensus": 31,
+        "the": 62
+      }
+    },
+    "stream-seed.md": {
+      "bytes": 14282,
+      "lines": 121,
+      "headings": {
+        "h1": 1,
+        "h2": 4,
+        "h3": 0,
+        "h4": 0
+      },
+      "sha256": "10ea3b10da2a9f7bf2aea84fd90ec9d3ea487bc4c83cafee729ee6ab03464185",
+      "occurrences": {
+        "consensus": 50,
+        "the": 95
+      }
+    },
+    "stream-doc.md": {
+      "bytes": 14282,
+      "lines": 121,
+      "headings": {
+        "h1": 1,
+        "h2": 4,
+        "h3": 0,
+        "h4": 0
+      },
+      "sha256": "10ea3b10da2a9f7bf2aea84fd90ec9d3ea487bc4c83cafee729ee6ab03464185",
+      "occurrences": {
+        "consensus": 50,
+        "the": 95
+      }
+    }
+  }
+}

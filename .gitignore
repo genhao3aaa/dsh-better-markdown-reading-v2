@@ -1,0 +1,14 @@
+node_modules/
+.pnpm-store/
+dist/
+*.log
+*.tgz
+bench/edge-profile*/
+bench/home/
+bench/results/
+bench/out/
+team-v2/
+.bench/
+*.local
+Thumbs.db
+.DS_Store

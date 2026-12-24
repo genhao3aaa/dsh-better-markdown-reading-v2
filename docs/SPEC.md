@@ -1,0 +1,98 @@
+# Better Markdown Reading v2 — build spec (2026-12-24)
+
+From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) is archived; do not copy its React state machine / sticky toolbar / host MarkdownText.
+
+## Hard performance rules
+
+1. Do NOT import or render the host `MarkdownText` / Shiki / `@deepseek-ai/dsh-client-ui-primitives` (we use our own markdown-it renderer).
+2. No `position: sticky` element inside the host scroller. Any persistent chrome (progress bar, dock, panels, toast) must be `position: fixed` via `createPortal(document.body)`; no layout effect on the scrolled document.
+3. Never call React setState per scroll frame. Scroll progress updates a ref-held transform in rAF; active outline heading uses IntersectionObserver / sparse state changes only.
+4. Use browser-native content-visibility virtualization: every top-level block wrapper has `content-visibility: auto; contain-intrinsic-size: auto <estimate>` (CSS). Do not render KaTeX or syntax-highlighted code until the block intersects the viewport (+overscan).
+5. Parse only once per settled text; debounce streaming reparse (~160 ms trailing) and avoid re-parsing unchanged text. One markdown-it instance reused.
+6. Target on old 436,764 B fixture (`.local/perf/fixtures/long-doc.md` under D:\dsh_bas_work): initial open < 600 ms, 5 s native wheel scroll rAF p99 < 16 ms, no per-heading full-doc layouts, DOM nodes much smaller than old ~40k.
+
+## Project files / ownership
+
+- Lead: `src/client/index.jsx`, build + install + final integration. (`package.json`, `cordis.patch.yml`, `src/index.js`, `scripts/build.mjs` already exist.)
+- `parser-dev`: `src/client/parser.js`, `src/client/hydrate.js`, `src/client/vendor-css.js` if needed, `team-v2/parser-report.md`.
+- `reader-ui`: `src/client/Reader.jsx`, `src/client/ui.jsx`, `src/client/icons.jsx`, `src/client/settings.js`, `team-v2/reader-ui-report.md`.
+- `css-dev`: `src/client/styles.css`, `team-v2/css-report.md`.
+- `bench-dev`: `D:\dsh_reading_v2\bench\` (isolated DSH home, launch scripts, CDP wheel bench, screenshots, results), `team-v2/bench-report.md`.
+- `docs-check`: `scripts/check.mjs`, `README.md`, `README.zh.md`, `docs/DESIGN.md`, `team-v2/docs-check-report.md`.
+
+## Module APIs (must match)
+
+### parser.js
+```js
+export function parseDocument(text) -> {
+  blocks: [{ id, index, type, html, text, level?, lang? }],
+  headings: [{ id, level, text, blockIndex }],
+  stats: { words, cjk, units, minutes },
+}
+export function findMatches(blocks, query) -> [{ blockIndex, start, end, text }]  // case-insensitive; plain block text
+```
+- `blocks` = top-level markdown blocks (heading/paragraph/code/blockquote/list/table/math/hr/other). `html` is rendered HTML for the block. `id` = `v2-b-${index}`. Heading DOM id = `v2-h-${headingIndex}` (put on the h1..h6 in html; heading object id equals that). `text` = plain searchable text.
+- Code fence: html is `<pre class="v2-code" data-v2-lang="js"><code class="v2-code-raw">escaped code</code></pre>` (no highlight yet); set block.lang + block.text = raw code.
+- Math placeholders: block math `<div class="v2-math-block" data-v2-tex="escaped"></div>`; inline math `<span class="v2-math-inline" data-v2-tex="escaped"></span>`. `text` includes raw TeX.
+- Other markdown-it output: html:false, linkify:true, typographer:false, breaks:false; GFM tables + strikethrough built in; add simple task-list checkboxes; links get `target="_blank" rel="noreferrer noopener"`; images `loading="lazy" decoding="async"`.
+- Empty/whitespace doc: blocks=[], headings=[], stats zeros.
+
+### hydrate.js
+```js
+export function hydrateBlock(el, block)   // el = block wrapper; idempotent; hydrates math (katex.render) + code highlight (highlight.js core) inside el
+export function isBlockHydrated(el) -> boolean
+```
+- Use `katex` (do not bundle its CSS fonts; host page already loads KaTeX styles; add minimal fallback in styles.css if needed). Use `highlight.js/lib/core` with registered common languages (js, ts, python, json, bash/shell, html/xml, css, markdown, cpp, c, java, go, rust, sql, yaml, diff); unknown lang -> plain. Add a copy button to hydrated code blocks (`<button class="v2-copy" ...>Copy</button>`) that copies raw code text via navigator.clipboard; click feedback via class `is-copied`.
+- Never throw into React render; catch and fall back to plain text.
+
+### settings.js
+```js
+export const THEMES = [{ id, name, nameEn, bg, fg, ... }]   // at least paper, sepia, light, dark
+export const DEFAULT_SETTINGS = { theme: "paper", fontSize: 17, lineHeight: 1.8, contentWidth: 760, font: "sans" }
+export function loadSettings() -> settings (localStorage, safe)
+export function saveSettings(settings)
+export function buildCssVars(settings) -> { "--v2-bg": ..., ... } // object applied as inline style on .v2-reader
+```
+- Theme tokens should cover: bg, fg, muted, border, accent, code-bg, code-fg, panel-bg, hover, selection, quote-bg, shadow, link.
+
+### ui.jsx exports
+```js
+export function FloatingDock({ onOutline, onSearch, onSettings, onTheme, theme, t })
+export function OutlinePanel({ headings, activeId, onSelect, onClose, t })
+export function SearchPanel({ query, onQuery, matches, index, onNext, onPrev, onSelect, onClose, t })
+export function SettingsPanel({ settings, onChange, onReset, onClose, t })
+export function Toast({ message, onDone })
+```
+- All panels are portalled fixed elements (right side, below top 16px), with close on Escape/outside click. Focus trap not mandatory; aria labels yes.
+- `t` = tiny i18n function from Reader (zh when navigator.language starts zh, else en).
+
+### Reader.jsx
+- `export function Reader(props)`; read `text = props.content?.kind === "text" ? props.content.text : ""`, `streaming = !props.content?.eof`.
+- Root `.v2-reader` with `data-v2-reader` and inline CSS vars from settings. Inside: `.v2-hero` (title from resourceAddress last segment or content? use resourceAddress), `.v2-stats`, `.v2-blocks` (map blocks to `<div class="v2-block" data-v2-block-index data-v2-type data-v2-block-id>` with dangerouslySetInnerHTML). `.v2-footer` end mark.
+- Scroller discovery: `root.closest("[data-textpreview-body]")`; attach passive scroll -> rAF update progress fill transform (`scaleX`), no state.
+- Hydration: IntersectionObserver(root=scroller, rootMargin: "600px 0px") observing `.v2-block`; on intersect -> hydrateBlock; unobserve when hydrated (re-observe on new parse).
+- Active outline heading: IntersectionObserver(root=scroller, rootMargin: "-8% 0px -82% 0px") on heading blocks; set active heading id via state only when it changes.
+- Search: matches = findMatches(blocks, query); current index; on next/prev scroll to block (getBoundingClientRect relative to scroller; add 24px margin) + add flash class to block for 1.2s; no text-range highlight required in v1.
+- Outline jump: scroll to block element offset with `scroller.scrollTo({top, behavior: reduced ? "auto" : "smooth"})`.
+- Settings persisted via settings.js; theme quick-toggle cycles themes; `Ctrl/Cmd+F` opens search and focuses input; Escape closes panel; `/` opens search only when not typing.
+- Streaming: debounce parse 160ms; when text is settled parse immediately. Keep previous blocks during reparse to avoid blank flicker. Cancel timers on unmount/doc change.
+- Empty text: show empty state `.v2-empty` ("No content / 暂无内容").
+- Optional: doc switch resets scrollTop to 0? The host likely resets; don't force unless simple.
+
+## CSS class contract (css-dev)
+Root + blocks: `.v2-reader`, `.v2-hero`, `.v2-title`, `.v2-stats`, `.v2-blocks`, `.v2-block`, `.v2-block[data-v2-type="heading|paragraph|code|blockquote|list|table|math|hr"]`, `.v2-footer`, `.v2-empty`.
+Inline markdown: `.v2-reader h1..h6`, `p`, `a`, `blockquote`, `ul/ol`, `li`, `table`, `thead`, `th`, `td`, `img`, `hr`, `strong`, `em`, `del`, `code` (inline), `pre.v2-code > code`, `.v2-code-lang`, `.v2-copy`, `.v2-copy.is-copied`, `.v2-math-inline`, `.v2-math-block`, `.katex-display`.
+Chrome (portalled): `.v2-progress`, `.v2-progress-fill`, `.v2-dock`, `.v2-dock-btn`, `.v2-panel`, `.v2-panel-head`, `.v2-panel-close`, `.v2-outline-item`, `.v2-outline-item.is-active`, `.v2-outline-level-1..6`, `.v2-search-input`, `.v2-search-count`, `.v2-search-actions`, `.v2-btn`, `.v2-settings-row`, `.v2-theme-grid`, `.v2-theme-card`, `.v2-theme-card.is-active`, `.v2-range`, `.v2-toast`, `.v2-flash`.
+Design: calm editorial reading; warm paper default; serif heading + readable sans body; generous spacing; responsive width `min(100%, var(--v2-width))`; centered article; no sticky. Use `content-visibility:auto; contain-intrinsic-size:auto 60px` on `.v2-block` with type-specific estimates (`heading` 56px, `code` 240px, `math` 96px, `table` 220px, `list` 120px, `blockquote` 120px, `hr` 40px).
+Must look good at 1440×900 and ~600px sidebar width; dark/sepia themes; reduced-motion support.
+
+## Verification
+- `node scripts/check.mjs` (docs-check): parser unit checks on fixtures (block count, heading count, math/code placeholders, stats, findMatches), no forbidden imports (`MarkdownText`, `dsh-client-ui-primitives`), built bundle syntax, manifest, CSS guard (no `position: sticky` inside reader; content-visibility present).
+- `bench-dev`: isolated DSH Web profile for v2 (not live 59723), Edge CDP; measure open time + native wheel (reuse patterns from D:\dsh_bas_work\team\wheel-out\scripts\bench-wheel.mjs; adapt selectors to data-v2-*), compare old B9B5 numbers; screenshots; verify 163 headings/194 KaTeX/40 code blocks, outline/search/theme/keyboard, streaming, doc switch, no page errors.
+- Acceptance: no crash/page errors; rapid + burst wheel rAF p99 < 16 ms (stretch), layouts during 5s wheel <= 8, DOM nodes well below old; outline/search/theme work; visual quality good.
+
+## Existing references
+- Old plugin source (reference only, do not import): D:\dsh_bas_work\src\client\*.jsx.
+- Old wheel benchmark harness: D:\dsh_bas_work\team\wheel-out\scripts\bench-wheel.mjs, cdp.mjs; results in team/wheel-out/live-*.
+- Fixtures: D:\dsh_bas_work\.local\perf\fixtures\long-doc.md (436,764 B), long-annotated.md, small-doc.md.
+- DSH docs skill content was loaded earlier; plugin registration contract = old `src/client/index.jsx`.
