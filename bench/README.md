@@ -40,7 +40,7 @@ $env:VERIFY_OUT_DIR='D:\dsh_reading_v2\bench\out\verify-<sha8>'
 
 - \`out/final-<sha8>/\` — final benchmark: \`summary.md\`, \`summary.json\`, \`*-rep*.json\`, \`screenshots/\`.
 - \`out/verify-<sha8>/\` — final functional evidence: \`functional.md\`, \`functional.json\`, \`screenshots/\` (open, hydrated mid-doc, outline, search, settings, dark, sepia, streaming, empty, small-doc, narrow, restored).
-- \`out/dev*\` — iteration/ablation evidence referenced in \`team-v2/bench-report.md\` (A/B/C/D/E/F 2×2 ablations, FD vs final build).
+- \`out/dev*\` — iteration/ablation evidence referenced in \`docs/BENCHMARKS.md\` (A/B/C/D/E/F 2×2 ablations, FD vs final build).
 
 ## Notes / caveats
 
