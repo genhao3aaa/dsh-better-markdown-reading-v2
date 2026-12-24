@@ -113,7 +113,7 @@ The full rationale is in [docs/DESIGN.md](docs/DESIGN.md). In short:
 
 ### Measured (bench-dev final benchmark)
 
-Environment: isolated DSH Web (:59650) + headless Edge 159, 1440×900, 3 reps (18 runs), 436,764 B long-doc fixture, 0 page errors; frozen build `lib/client.js` 1,149,060 B (sha256 `6fbfdf46…`). Raw results: `bench/out/final-6FBFDF46/`; report: [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (dev copy `team-v2/bench-report.md`).
+Environment: isolated DSH Web (:59650) + headless Edge 159, 1440×900, 3 reps (18 runs), 436,764 B long-doc fixture, 0 page errors; frozen build `lib/client.js` 1,149,060 B (sha256 `6fbfdf46…`). Raw results: `bench/out/final-6FBFDF46/`; report: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 | Metric | Final measurement |
 | --- | --- |

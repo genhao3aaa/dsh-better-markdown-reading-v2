@@ -113,7 +113,7 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 
 ### 实测（bench-dev 最终基准）
 
-环境：隔离 DSH Web（端口 59650）+ headless Edge 159、1440×900、3 次重复（18 次运行）、436,764 B 长文、0 页面错误；冻结构建 `lib/client.js` 1,149,060 B（sha256 `6fbfdf46…`）。原始结果：`bench/out/final-6FBFDF46/`；报告：[docs/BENCHMARKS.md](docs/BENCHMARKS.md)（开发副本 `team-v2/bench-report.md`）。
+环境：隔离 DSH Web（端口 59650）+ headless Edge 159、1440×900、3 次重复（18 次运行）、436,764 B 长文、0 页面错误；冻结构建 `lib/client.js` 1,149,060 B（sha256 `6fbfdf46…`）。原始结果：`bench/out/final-6FBFDF46/`；报告：[docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
 
 | 项目 | 最终实测 |
 | --- | --- |

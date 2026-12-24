@@ -17,7 +17,7 @@ From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) 
 - `parser-dev`: `src/client/parser.js`, `src/client/hydrate.js`, `src/client/vendor-css.js` if needed, `team-v2/parser-report.md`.
 - `reader-ui`: `src/client/Reader.jsx`, `src/client/ui.jsx`, `src/client/icons.jsx`, `src/client/settings.js`, `team-v2/reader-ui-report.md`.
 - `css-dev`: `src/client/styles.css`, `team-v2/css-report.md`.
-- `bench-dev`: `D:\dsh_reading_v2\bench\` (isolated DSH home, launch scripts, CDP wheel bench, screenshots, results), `team-v2/bench-report.md`.
+- `bench-dev`: `D:\dsh_reading_v2\bench\` (isolated DSH home, launch scripts, CDP wheel bench, screenshots, results), `docs/BENCHMARKS.md`.
 - `docs-check`: `scripts/check.mjs`, `README.md`, `README.zh.md`, `docs/DESIGN.md`, `team-v2/docs-check-report.md`.
 
 ## Module APIs (must match)
