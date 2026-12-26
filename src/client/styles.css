@@ -2611,3 +2611,212 @@
   }
   .v2-reader a { color: inherit !important; text-decoration: underline !important; }
 }
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   16. v2.0.2 — top reading toolbar, pane spacing, opt-in math scrollbars
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* The fixed toolbar occupies the top 46px inside the reading pane. Reserve
+   that strip in the flow so the hero starts below it; scrolling content may
+   pass under the opaque bar like a normal sticky reader header. */
+.v2-reader { padding-top: 52px; }
+.v2-reader.is-empty { padding-top: 0; }
+.v2-hero { padding-top: clamp(26px, 5vh, 52px); }
+
+.v2-progress {
+  top: calc(var(--v2-pane-top, 0px) + 46px);
+  height: 2px;
+  z-index: 1612;
+}
+
+/* The old bottom-centre pill becomes a full-width top bar anchored to the
+   reading pane (not the window) and below the host's tabs/path bar. Same
+   .v2-dock / .v2-dock-btn hooks keep readers, checks and benchmarks intact. */
+.v2-dock.v2-toolbar {
+  top: var(--v2-pane-top, 0px);
+  bottom: auto;
+  left: var(--v2-pane-left, 0px);
+  right: auto;
+  width: var(--v2-pane-width, 100vw);
+  height: 46px;
+  min-height: 46px;
+  padding: 0 12px;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  border-bottom: 1px solid var(--v2-border, #e7e0d4);
+  border-radius: 0;
+  background: var(--v2-panel-bg, #fffdf9);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--v2-fg, #27221c) 4%, transparent),
+    0 10px 24px -22px var(--v2-shadow, rgba(60, 44, 26, 0.35));
+  transform: none;
+  animation: none;
+  z-index: 1610;
+}
+
+.v2-toolbar-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.v2-toolbar-mark {
+  flex: none;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--v2-accent, #a5481f);
+  opacity: 0.92;
+}
+
+.v2-toolbar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v2-fg, #27221c);
+  font-family: var(--v2-ui-font);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.012em;
+  line-height: 1.2;
+}
+
+.v2-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.v2-toolbar .v2-dock-btn {
+  width: auto;
+  height: 32px;
+  padding: 0 9px;
+  gap: 6px;
+  border-radius: 9px;
+  flex: none;
+  color: var(--v2-muted, #6b6257);
+  font-family: var(--v2-ui-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.v2-toolbar .v2-dock-btn > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.v2-toolbar-label {
+  display: inline-block;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.v2-toolbar .v2-dock-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--v2-border, #e7e0d4);
+}
+
+.v2-toolbar-font {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+}
+
+.v2-toolbar-step {
+  appearance: none;
+  height: 28px;
+  min-width: 28px;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--v2-muted, #6b6257);
+  font-family: var(--v2-ui-font);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.v2-toolbar-step:hover {
+  background: var(--v2-hover, #f1ebe0);
+  color: var(--v2-fg, #27221c);
+}
+
+.v2-toolbar-step:active { transform: scale(0.95); }
+
+.v2-toolbar-fontvalue {
+  min-width: 20px;
+  text-align: center;
+  color: var(--v2-muted, #6b6257);
+  font-family: var(--v2-ui-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Compact by pane width, not window width: DSH puts the reader in a sidebar. */
+.v2-toolbar.is-compact .v2-toolbar-label { display: none; }
+.v2-toolbar.is-compact .v2-dock-btn {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+}
+.v2-toolbar.is-compact .v2-toolbar-fontvalue { display: none; }
+.v2-toolbar.is-compact .v2-toolbar-actions { gap: 1px; }
+.v2-toolbar.is-compact .v2-dock-sep { margin: 0 2px; }
+.v2-toolbar.is-narrow .v2-toolbar-lead { display: none; }
+.v2-toolbar.is-narrow { padding: 0 8px; }
+.v2-toolbar.is-narrow .v2-toolbar-actions { flex: 1; justify-content: flex-end; }
+
+/* Panels open below the fixed toolbar, never over it or the host tabs. */
+.v2-panel {
+  top: calc(var(--v2-pane-top, 0px) + 60px);
+  max-height: calc(100vh - var(--v2-pane-top, 0px) - 84px);
+  max-height: calc(100dvh - var(--v2-pane-top, 0px) - 84px);
+}
+
+.v2-toast { bottom: 24px; }
+
+/* Inline formulas: no scrollbar unless the formula is genuinely wider than
+   the line. hydrate.js adds .is-wide after measuring scrollWidth/clientWidth
+   (with a 6px tolerance for italic overhang). Short formulas stay clean. */
+.v2-reader .v2-math-inline {
+  overflow-x: visible;
+  overflow-y: visible;
+  scrollbar-width: auto;
+}
+.v2-reader .v2-math-inline.v2-math-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.v2-reader .v2-math-inline.is-wide {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--v2-border-strong, #d3c9b8) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+.v2-reader .v2-math-inline.is-wide::-webkit-scrollbar { height: 4px; }
+.v2-reader .v2-math-inline.is-wide::-webkit-scrollbar-track { background: transparent; }
+.v2-reader .v2-math-inline.is-wide::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--v2-fg, #27221c) 20%, transparent);
+}

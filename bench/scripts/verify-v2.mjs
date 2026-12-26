@@ -324,6 +324,16 @@ try {
     let small = await openDoc(cdp, 'small-doc.md', { expectHeadings: 5, timeoutMs: 20000 })
     await sleepMs(500)
     small = await st()
+    // Small-doc is >1 screen tall: the code block and block math sit below the fold,
+    // so lazy hydration must be given a short scroll pass before expecting them.
+    for (let step = 0; step < 10; step++) {
+      const atEnd = await ev('(() => { const sc = document.querySelector(\'[data-textpreview-body]\'); if (!sc) return true; const max = Math.max(0, sc.scrollHeight - sc.clientHeight); sc.scrollTop = Math.min(max, sc.scrollTop + Math.max(260, Math.round(sc.clientHeight * 0.6))); return sc.scrollTop >= max - 1 })()')
+      await sleepMs(480)
+      if (atEnd) break
+    }
+    await ev('(() => { const sc = document.querySelector(\'[data-textpreview-body]\'); if (sc) sc.scrollTop = 0; return true })()')
+    await sleepMs(450)
+    small = await st()
     { const sw = Date.now(); while (Date.now() - sw < 9000) { await sleepMs(350); small = await st(); const t = small.telemetry?.hydration; if (small.katex >= gtSmallMath && small.codeHighlighted >= 1 && t && t.queued > 0 && t.hydrated >= t.queued) break } }
     await sleepMs(400); small = await st()
     results.docSwitch = { small: { wallMs: Date.now() - t0, blocks: small.blocks, expectedBlocks: gtSmall.blocks.length, headings: small.headings, expectedHeadings: gtSmall.headings.length, codeBlocks: small.codeBlocks, expectedCode: gtSmall.blocks.filter(b => b.type === 'code').length, mathPlaceholders: small.mathPlaceholders, katex: small.katex, codeHighlighted: small.codeHighlighted, title: small.title, stats: small.stats, scrollTop: small.scroller.top } }

@@ -1501,6 +1501,47 @@ await checkAsync('hydrate math compatibility: mhchem \\ce/\\pu and tolerant repa
   return 'mhchem ce/pu registered; prime and text-underscore repairs'
 })
 
+await checkAsync('katex is pinned to 0.18.7, the version that matches the host KaTeX CSS', async () => {
+  const pkg = JSON.parse(read('package.json'))
+  assert.equal(pkg.devDependencies && pkg.devDependencies.katex, '0.18.7', 'pin devDependencies.katex to 0.18.7 exactly')
+  const katex = (await import('katex')).default
+  assert.equal(katex.version, '0.18.7', 'installed katex must be 0.18.7')
+  const html = katex.renderToString('\\mathrm{MnO_4^-}', { throwOnError: true, output: 'html' })
+  assert.ok(html.includes('katex-base') && html.includes('katex-sizing'), '0.18 HTML must use katex-base / katex-sizing (host CSS classes)')
+  assert.ok(!html.includes('class="base"') && !html.includes('class="sizing reset-size6'), 'must not emit 0.16 base / sizing classes')
+  return 'katex 0.18.7 pinned; HTML uses host CSS katex-base/katex-sizing'
+})
+
+check('top toolbar: fixed pane-anchored bar with title, 4 actions and font-size steps', () => {
+  assert.match(uiSrc, /data-v2-toolbar/)
+  assert.match(uiSrc, /v2-toolbar-title/)
+  assert.match(uiSrc, /data-v2-font-step="down"/)
+  assert.match(uiSrc, /data-v2-font-step="up"/)
+  assert.match(uiSrc, /is-compact/)
+  assert.match(uiSrc, /is-narrow/)
+  assert.match(readerSrc, /paneWidth=\{paneWidth\}/)
+  assert.match(readerSrc, /onFontDown=/)
+  assert.match(readerSrc, /onFontUp=/)
+  assert.match(readerSrc, /const stepFont = useCallback/)
+  assert.match(cssSource, /\.v2-dock\.v2-toolbar\s*\{[^}]*top:\s*var\(--v2-pane-top/)
+  assert.match(cssSource, /\.v2-reader\s*\{\s*padding-top:\s*52px/)
+  assert.match(cssSource, /\.v2-toolbar\.is-compact/)
+  assert.match(cssSource, /\.v2-toolbar\.is-narrow/)
+  return '46px fixed pane-top toolbar; title + 4 dock actions + A−/A+; compact/narrow by paneWidth; reader reserves 52px'
+})
+
+check('inline math scrollbars are opt-in and measured in one batched rAF pass', () => {
+  assert.match(hydrateSrc, /export function refreshMathFit/)
+  assert.match(hydrateSrc, /pendingMathFit/)
+  assert.match(hydrateSrc, /node\.scrollWidth - node\.clientWidth/)
+  assert.match(hydrateSrc, /requestAnimationFrame\(flushMathFit\)/)
+  assert.match(hydrateSrc, /measured\.push\(\[node, node\.scrollWidth - node\.clientWidth\]\)/)
+  assert.match(readerSrc, /refreshMathFit\(root\)/)
+  assert.match(cssSource, /\.v2-reader \.v2-math-inline\s*\{[^}]*overflow-x:\s*visible/)
+  assert.match(cssSource, /\.v2-math-inline\.is-wide/)
+  return 'default overflow visible; is-wide only when overhang > 6px; batched rAF read/write; refreshed on pane/font/width change'
+})
+
 check('per-block height estimates are content-aware and applied inline; window.__V2_BENCH__ telemetry exposed', () => {
   assert.match(readerSrc, /function estimateBlockHeight\s*\(/)
   const estimateStart = readerSrc.indexOf('function estimateBlockHeight')

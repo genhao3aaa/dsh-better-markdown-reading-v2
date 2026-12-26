@@ -142,6 +142,7 @@ function hydrateMathNode(node) {
       node.setAttribute('role', 'math')
       node.setAttribute('aria-label', tex)
     } catch (_) {}
+    scheduleMathFit(node)
   }
   try {
     katex.render(tex, node, options)
@@ -157,6 +158,7 @@ function hydrateMathNode(node) {
       } catch (__) {}
     }
     try {
+      node.classList.remove('is-wide')
       node.textContent = tex
       node.classList.add('is-hydrated', 'v2-math-fallback')
     } catch (__) {}
@@ -332,3 +334,54 @@ export function hydrateBlock(el, block) {
 }
 
 export default { hydrateBlock, isBlockHydrated }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Inline math fit: opt-in scrollbars
+// ─────────────────────────────────────────────────────────────────────────────
+// Inline math is shrink-to-fit, so a few pixels of italic overhang used to make
+// every short formula look like a horizontal scroller. Keep ordinary formulas
+// overflow:visible (no scrollbar) and add .is-wide only when content really
+// exceeds the available line width by more than the tolerance.
+//
+// Measurement is batched into one read pass + one write pass in a single rAF:
+// doing scrollWidth/clientWidth synchronously per formula inside a hydration
+// slice forces a layout and showed up as 100ms+ slices on long notes.
+const pendingMathFit = new Set()
+let mathFitRaf = 0
+
+function applyMathFitBatch(nodes) {
+  const measured = []
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]
+    if (!node || !node.isConnected) continue
+    try { measured.push([node, node.scrollWidth - node.clientWidth]) } catch (_) {}
+  }
+  for (let i = 0; i < measured.length; i++) {
+    try { measured[i][0].classList.toggle('is-wide', measured[i][1] > 6) } catch (_) {}
+  }
+}
+
+function flushMathFit() {
+  mathFitRaf = 0
+  const nodes = Array.from(pendingMathFit)
+  pendingMathFit.clear()
+  applyMathFitBatch(nodes)
+}
+
+function scheduleMathFit(node) {
+  if (!node || !node.classList || !node.classList.contains('v2-math-inline')) return
+  pendingMathFit.add(node)
+  if (mathFitRaf) return
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    mathFitRaf = window.requestAnimationFrame(flushMathFit)
+  } else {
+    mathFitRaf = setTimeout(flushMathFit, 30)
+  }
+}
+
+/** Re-evaluate inline math overflow after a pane/font/width change. */
+export function refreshMathFit(root) {
+  const scope = root || (typeof document !== 'undefined' ? document : null)
+  if (!scope || typeof scope.querySelectorAll !== 'function') return
+  applyMathFitBatch(Array.from(scope.querySelectorAll('.v2-math-inline')))
+}

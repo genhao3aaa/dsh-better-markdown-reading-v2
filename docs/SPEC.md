@@ -1,11 +1,11 @@
-# Better Markdown Reading v2 — build spec (2026-12-24)
+# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.2, 2026-12-26)
 
 From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) is archived; do not copy its React state machine / sticky toolbar / host MarkdownText.
 
 ## Hard performance rules
 
 1. Do NOT import or render the host `MarkdownText` / Shiki / `@deepseek-ai/dsh-client-ui-primitives` (we use our own markdown-it renderer).
-2. No `position: sticky` element inside the host scroller. Any persistent chrome (progress bar, dock, panels, toast) must be `position: fixed` via `createPortal(document.body)`; no layout effect on the scrolled document.
+2. No `position: sticky` element inside the host scroller. Any persistent chrome (progress bar, top toolbar, panels, toast) must be `position: fixed` via `createPortal(document.body)`; no layout effect on the scrolled document. The v2.0.2 toolbar is fixed to the pane top and reserves space with reader padding; it is not `sticky`.
 3. Never call React setState per scroll frame. Scroll progress updates a ref-held transform in rAF; active outline heading uses IntersectionObserver / sparse state changes only.
 4. Use browser-native content-visibility virtualization: every top-level block wrapper has `content-visibility: auto; contain-intrinsic-size: auto <estimate>` (CSS). Do not render KaTeX or syntax-highlighted code until the block intersects the viewport (+overscan).
 5. Parse only once per settled text; debounce streaming reparse (~160 ms trailing) and avoid re-parsing unchanged text. One markdown-it instance reused.
@@ -42,7 +42,7 @@ export function findMatches(blocks, query) -> [{ blockIndex, start, end, text }]
 export function hydrateBlock(el, block)   // el = block wrapper; idempotent; hydrates math (katex.render) + code highlight (highlight.js core) inside el
 export function isBlockHydrated(el) -> boolean
 ```
-- Use `katex` (do not bundle its CSS fonts; host page already loads KaTeX styles; add minimal fallback in styles.css if needed). Use `highlight.js/lib/core` with registered common languages (js, ts, python, json, bash/shell, html/xml, css, markdown, cpp, c, java, go, rust, sql, yaml, diff); unknown lang -> plain. Add a copy button to hydrated code blocks (`<button class="v2-copy" ...>Copy</button>`) that copies raw code text via navigator.clipboard; click feedback via class `is-copied`.
+- Use `katex` pinned to **0.18.7** — the version whose CSS the DSH host page loads (0.16 HTML against 0.18 host CSS renders scripts at 1em). Do not bundle KaTeX CSS fonts; host page supplies the matching stylesheet. Re-check the pin whenever the host upgrades. Inline math defaults to `overflow-x: visible`; add `.is-wide` only after batched rAF measurement when `scrollWidth - clientWidth > 6px`. Export `refreshMathFit(root)` and call it after pane/font/width changes. Use `highlight.js/lib/core` with registered common languages (js, ts, python, json, bash/shell, html/xml, css, markdown, cpp, c, java, go, rust, sql, yaml, diff); unknown lang -> plain. Add a copy button to hydrated code blocks (`<button class="v2-copy" ...>Copy</button>`) that copies raw code text via navigator.clipboard; click feedback via class `is-copied`.
 - Never throw into React render; catch and fall back to plain text.
 
 ### settings.js
@@ -57,13 +57,13 @@ export function buildCssVars(settings) -> { "--v2-bg": ..., ... } // object appl
 
 ### ui.jsx exports
 ```js
-export function FloatingDock({ onOutline, onSearch, onSettings, onTheme, theme, t })
+export function FloatingDock({ onOutline, onSearch, onSettings, onTheme, onFontDown, onFontUp, fontSize, paneWidth, title, theme, t })  // fixed top toolbar (keeps the historical name)
 export function OutlinePanel({ headings, activeId, onSelect, onClose, t })
 export function SearchPanel({ query, onQuery, matches, index, onNext, onPrev, onSelect, onClose, t })
 export function SettingsPanel({ settings, onChange, onReset, onClose, t })
 export function Toast({ message, onDone })
 ```
-- All panels are portalled fixed elements (right side, below top 16px), with close on Escape/outside click. Focus trap not mandatory; aria labels yes.
+- All panels are portalled fixed elements (right side, below the top toolbar at +60px), with close on Escape/outside click. Focus trap not mandatory; aria labels yes. The toolbar is fixed to `--v2-pane-top` and uses `is-compact`/`is-narrow` pane-width classes.
 - `t` = tiny i18n function from Reader (zh when navigator.language starts zh, else en).
 
 ### Reader.jsx
@@ -82,8 +82,8 @@ export function Toast({ message, onDone })
 ## CSS class contract (css-dev)
 Root + blocks: `.v2-reader`, `.v2-hero`, `.v2-title`, `.v2-stats`, `.v2-blocks`, `.v2-block`, `.v2-block[data-v2-type="heading|paragraph|code|blockquote|list|table|math|hr"]`, `.v2-footer`, `.v2-empty`.
 Inline markdown: `.v2-reader h1..h6`, `p`, `a`, `blockquote`, `ul/ol`, `li`, `table`, `thead`, `th`, `td`, `img`, `hr`, `strong`, `em`, `del`, `code` (inline), `pre.v2-code > code`, `.v2-code-lang`, `.v2-copy`, `.v2-copy.is-copied`, `.v2-math-inline`, `.v2-math-block`, `.katex-display`.
-Chrome (portalled): `.v2-progress`, `.v2-progress-fill`, `.v2-dock`, `.v2-dock-btn`, `.v2-panel`, `.v2-panel-head`, `.v2-panel-close`, `.v2-outline-item`, `.v2-outline-item.is-active`, `.v2-outline-level-1..6`, `.v2-search-input`, `.v2-search-count`, `.v2-search-actions`, `.v2-btn`, `.v2-settings-row`, `.v2-theme-grid`, `.v2-theme-card`, `.v2-theme-card.is-active`, `.v2-range`, `.v2-toast`, `.v2-flash`.
-Design: calm editorial reading; warm paper default; serif heading + readable sans body; generous spacing; responsive width `min(100%, var(--v2-width))`; centered article; no sticky. Use `content-visibility:auto; contain-intrinsic-size:auto 60px` on `.v2-block` with type-specific estimates (`heading` 56px, `code` 240px, `math` 96px, `table` 220px, `list` 120px, `blockquote` 120px, `hr` 40px).
+Chrome (portalled): `.v2-progress`, `.v2-progress-fill`, `.v2-dock.v2-toolbar`, `.v2-toolbar-lead`, `.v2-toolbar-title`, `.v2-toolbar-actions`, `.v2-toolbar-label`, `.v2-toolbar-step`, `.v2-toolbar-fontvalue`, `.v2-dock-btn`, `.v2-dock-sep`, `.v2-dock-btn` (4 actions: outline/search/theme/settings), `.v2-panel`, `.v2-panel-head`, `.v2-panel-close`, `.v2-outline-item`, `.v2-outline-item.is-active`, `.v2-outline-level-1..6`, `.v2-search-input`, `.v2-search-count`, `.v2-search-actions`, `.v2-btn`, `.v2-settings-row`, `.v2-theme-grid`, `.v2-theme-card`, `.v2-theme-card.is-active`, `.v2-range`, `.v2-toast`, `.v2-flash`.
+Design: calm editorial reading; warm paper default; serif heading + readable sans body; generous spacing; responsive width `min(100%, var(--v2-width))`; centered article; no sticky. Top toolbar: 46px fixed pane-anchored bar with title + icon/labels + A−/A+, pane-width responsive. Inline math: no scrollbar unless `.is-wide` (real overflow > 6px). Use `content-visibility:auto; contain-intrinsic-size:auto 60px` on `.v2-block` with type-specific estimates (`heading` 56px, `code` 240px, `math` 96px, `table` 220px, `list` 120px, `blockquote` 120px, `hr` 40px).
 Must look good at 1440×900 and ~600px sidebar width; dark/sepia themes; reduced-motion support.
 
 ## Verification

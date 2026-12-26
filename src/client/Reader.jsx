@@ -22,7 +22,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { parseDocument, findMatches } from './parser.js'
-import { hydrateBlock, isBlockHydrated } from './hydrate.js'
+import { hydrateBlock, isBlockHydrated, refreshMathFit } from './hydrate.js'
 import {
   DEFAULT_SETTINGS, buildCssVars, getTheme, loadSettings, nextTheme, normalizeSettings, saveSettings,
 } from './settings.js'
@@ -54,11 +54,17 @@ const JUMP_CANCEL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 
 const MESSAGES = {
   zh: {
     'dock.label': '阅读工具',
+    'toolbar.label': '阅读器工具栏',
+    'theme.label': '主题',
+    'font.down': '减小字号',
+    'font.up': '增大字号',
+    'font.value': '字号 {size} px',
     'outline.open': '目录',
     'outline.title': '目录',
     'outline.aria': '文档目录',
     'outline.empty': '此文档没有标题',
     'search.open': '搜索文档',
+    'search.label': '搜索',
     'search.openTitle': '搜索文档 (Ctrl/⌘ F)',
     'search.title': '搜索',
     'search.placeholder': '搜索文档内容…',
@@ -72,6 +78,7 @@ const MESSAGES = {
     'search.results': '搜索结果',
     'search.more': '仅显示前 {shown} 条，共 {total} 条匹配',
     'settings.open': '阅读设置',
+    'settings.label': '设置',
     'settings.title': '阅读设置',
     'settings.theme': '主题',
     'settings.fontSize': '字号',
@@ -97,11 +104,17 @@ const MESSAGES = {
   },
   en: {
     'dock.label': 'Reading tools',
+    'toolbar.label': 'Reader toolbar',
+    'theme.label': 'Theme',
+    'font.down': 'Decrease font size',
+    'font.up': 'Increase font size',
+    'font.value': 'Font size {size} px',
     'outline.open': 'Outline',
     'outline.title': 'Outline',
     'outline.aria': 'Document outline',
     'outline.empty': 'No headings in this document',
     'search.open': 'Search document',
+    'search.label': 'Search',
     'search.openTitle': 'Search document (Ctrl/⌘ F)',
     'search.title': 'Search',
     'search.placeholder': 'Search this document…',
@@ -115,6 +128,7 @@ const MESSAGES = {
     'search.results': 'Search results',
     'search.more': 'Showing first {shown} of {total} matches',
     'settings.open': 'Reading settings',
+    'settings.label': 'Settings',
     'settings.title': 'Reading settings',
     'settings.theme': 'Theme',
     'settings.fontSize': 'Font size',
@@ -539,6 +553,10 @@ export function Reader(props) {
     showToast(saved ? T('theme.switched', { name }) : T('settings.saveFailed'))
   }, [showToast])
 
+  const stepFont = useCallback(delta => {
+    updateSettings({ fontSize: settingsRef.current.fontSize + delta })
+  }, [updateSettings])
+
   /* ── jumps ── */
   const flashBlock = useCallback(el => {
     if (!el || !el.classList) return
@@ -887,6 +905,21 @@ export function Reader(props) {
       docStyle.removeProperty('--v2-pane-right')
     }
   }, [docKey])
+
+  /* 2b-3. inline math scrollbars are opt-in: after a pane/font/width change,
+        re-check whether any rendered formula truly exceeds its line width. */
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return undefined
+    let raf = 0
+    try {
+      raf = window.requestAnimationFrame(() => {
+        raf = 0
+        try { refreshMathFit(root) } catch (_) {}
+      })
+    } catch (_) { raf = 0 }
+    return () => { if (raf) window.cancelAnimationFrame(raf) }
+  }, [paneWidth, settings.fontSize, settings.contentWidth, settings.font, blocks])
 
   /* 2b-2. mark the host scroller so CSS can theme the full reading pane
         without document-wide :has() selectors. */
@@ -1240,6 +1273,11 @@ export function Reader(props) {
             onSearch={toggleSearch}
             onSettings={toggleSettings}
             onTheme={cycleTheme}
+            onFontDown={() => stepFont(-1)}
+            onFontUp={() => stepFont(1)}
+            fontSize={settings.fontSize}
+            paneWidth={paneWidth}
+            title={title}
             theme={theme}
             t={T}
             panel={panel}

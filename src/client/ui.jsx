@@ -84,66 +84,115 @@ function snippetFor(match, blocks, query) {
   return text || query.trim()
 }
 
-/* ────────────────────────────── Dock ────────────────────────────── */
+/* ─────────────────────────── Top toolbar ─────────────────────────── */
+/* Historically a bottom-centre floating dock; v2.0.2 promotes it to a fixed
+   top toolbar anchored to the reading pane (same .v2-dock / .v2-dock-btn
+   hooks, so readers, tests and benchmarks keep working). */
 
-export function FloatingDock({ onOutline, onSearch, onSettings, onTheme, theme, t, panel = null }) {
+export function FloatingDock({
+  onOutline, onSearch, onSettings, onTheme, onFontDown, onFontUp,
+  fontSize = 17, paneWidth = 0, title = '', theme, t, panel = null,
+}) {
   const themeObj = getTheme(theme)
   const themeName = isZh(t) ? themeObj.name : themeObj.nameEn
   const themeTitle = typeof t === 'function' ? t('theme.toggle', { name: themeName }) : 'Theme: ' + themeName
   const outlineOpen = panel === 'outline'
   const searchOpen = panel === 'search'
   const settingsOpen = panel === 'settings'
+  const compact = paneWidth > 0 && paneWidth < 600
+  const narrow = paneWidth > 0 && paneWidth < 430
+  const toolbarClass = cx('v2-dock', 'v2-toolbar', compact && 'is-compact', narrow && 'is-narrow')
   return portal(
-    <nav className="v2-dock" aria-label={label(t, 'dock.label', 'Reading tools')} data-v2-dock="" data-v2-theme={theme}>
-      <button
-        type="button"
-        className={cx('v2-dock-btn', outlineOpen && 'is-active')}
-        data-v2-action="outline"
-        aria-label={label(t, 'outline.open', 'Outline')}
-        title={label(t, 'outline.open', 'Outline')}
-        aria-haspopup="dialog"
-        aria-expanded={outlineOpen}
-        onClick={onOutline}
-      >
-        <IconOutline size={18} />
-      </button>
-      <button
-        type="button"
-        className={cx('v2-dock-btn', searchOpen && 'is-active')}
-        data-v2-action="search"
-        aria-label={label(t, 'search.open', 'Search document')}
-        title={label(t, 'search.openTitle', 'Search document (Ctrl/⌘ F)')}
-        aria-haspopup="dialog"
-        aria-expanded={searchOpen}
-        onClick={onSearch}
-      >
-        <IconSearch size={18} />
-      </button>
-      <span className="v2-dock-sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="v2-dock-btn"
-        data-v2-action="theme"
-        data-v2-theme-current={themeObj.id}
-        aria-label={themeTitle}
-        title={themeTitle}
-        onClick={onTheme}
-      >
-        {themeObj.tone === 'dark' ? <IconMoon size={18} /> : <IconSun size={18} />}
-      </button>
-      <button
-        type="button"
-        className={cx('v2-dock-btn', settingsOpen && 'is-active')}
-        data-v2-action="settings"
-        aria-label={label(t, 'settings.open', 'Reading settings')}
-        title={label(t, 'settings.open', 'Reading settings')}
-        aria-haspopup="dialog"
-        aria-expanded={settingsOpen}
-        onClick={onSettings}
-      >
-        <IconSliders size={18} />
-      </button>
-    </nav>,
+    <header
+      className={toolbarClass}
+      aria-label={label(t, 'toolbar.label', 'Reader toolbar')}
+      data-v2-dock=""
+      data-v2-toolbar=""
+      data-v2-theme={theme}
+    >
+      <div className="v2-toolbar-lead">
+        <span className="v2-toolbar-mark" aria-hidden="true" />
+        <span className="v2-toolbar-title" title={title || undefined}>{title || label(t, 'dock.label', 'Reading tools')}</span>
+      </div>
+      <nav className="v2-toolbar-actions" aria-label={label(t, 'dock.label', 'Reading tools')}>
+        <button
+          type="button"
+          className={cx('v2-dock-btn', outlineOpen && 'is-active')}
+          data-v2-action="outline"
+          aria-label={label(t, 'outline.open', 'Outline')}
+          title={label(t, 'outline.open', 'Outline')}
+          aria-haspopup="dialog"
+          aria-expanded={outlineOpen}
+          onClick={onOutline}
+        >
+          <IconOutline size={16} />
+          <span className="v2-toolbar-label">{label(t, 'outline.open', 'Outline')}</span>
+        </button>
+        <button
+          type="button"
+          className={cx('v2-dock-btn', searchOpen && 'is-active')}
+          data-v2-action="search"
+          aria-label={label(t, 'search.open', 'Search document')}
+          title={label(t, 'search.openTitle', 'Search document (Ctrl/⌘ F)')}
+          aria-haspopup="dialog"
+          aria-expanded={searchOpen}
+          onClick={onSearch}
+        >
+          <IconSearch size={16} />
+          <span className="v2-toolbar-label">{label(t, 'search.label', 'Search')}</span>
+        </button>
+        <span className="v2-dock-sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="v2-dock-btn"
+          data-v2-action="theme"
+          data-v2-theme-current={themeObj.id}
+          aria-label={themeTitle}
+          title={themeTitle}
+          onClick={onTheme}
+        >
+          {themeObj.tone === 'dark' ? <IconMoon size={16} /> : <IconSun size={16} />}
+          <span className="v2-toolbar-label">{label(t, 'theme.label', 'Theme')}</span>
+        </button>
+        <button
+          type="button"
+          className={cx('v2-dock-btn', settingsOpen && 'is-active')}
+          data-v2-action="settings"
+          aria-label={label(t, 'settings.open', 'Reading settings')}
+          title={label(t, 'settings.open', 'Reading settings')}
+          aria-haspopup="dialog"
+          aria-expanded={settingsOpen}
+          onClick={onSettings}
+        >
+          <IconSliders size={16} />
+          <span className="v2-toolbar-label">{label(t, 'settings.label', 'Settings')}</span>
+        </button>
+        <span className="v2-dock-sep v2-toolbar-sep-font" aria-hidden="true" />
+        <div className="v2-toolbar-font" role="group" aria-label={label(t, 'settings.fontSize', 'Font size')}>
+          <button
+            type="button"
+            className="v2-toolbar-step"
+            data-v2-font-step="down"
+            aria-label={label(t, 'font.down', 'Decrease font size')}
+            title={label(t, 'font.down', 'Decrease font size')}
+            onClick={onFontDown}
+          >
+            A−
+          </button>
+          <span className="v2-toolbar-fontvalue" aria-hidden="true">{fontSize}</span>
+          <button
+            type="button"
+            className="v2-toolbar-step"
+            data-v2-font-step="up"
+            aria-label={label(t, 'font.up', 'Increase font size')}
+            title={label(t, 'font.up', 'Increase font size')}
+            onClick={onFontUp}
+          >
+            A+
+          </button>
+        </div>
+      </nav>
+    </header>,
   )
 }
 

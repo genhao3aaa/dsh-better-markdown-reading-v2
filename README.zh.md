@@ -2,18 +2,18 @@
 
 [English](README.md) | **中文**
 
-> 为 **DeepSeek Harness（DSH）** 右侧文档预览从零重写的 Markdown 长文阅读器：自己解析、自己排版、用浏览器原生 `content-visibility` 虚拟化，滚动路径没有 React 重渲染，也没有吸顶工具栏。
+> 为 **DeepSeek Harness（DSH）** 右侧文档预览从零重写的 Markdown 长文阅读器：自己解析、自己排版、用浏览器原生 `content-visibility` 虚拟化，滚动路径没有 React 重渲染；顶部工具栏固定在窗格上沿（不是 sticky，不参与滚动重排）。
 
-v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` 把文档解析成顶层块，只渲染轻量块外壳，把 KaTeX 公式和 highlight.js 代码高亮推迟到块接近视口时才做。目标很直接：**打开快、滚动稳、排版耐看**。v1 的批注、问 Agent、目录内公式和吸顶工具栏都不在 v2 范围内；这是有意的取舍。
+v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` 把文档解析成顶层块，只渲染轻量块外壳，把 KaTeX 公式和 highlight.js 代码高亮推迟到块接近视口时才做。目标很直接：**打开快、滚动稳、排版耐看**。v1 的批注、问 Agent、目录内公式等不在 v2 范围内；v2 的顶部工具栏只保留目录、搜索、主题、设置与字号快捷按钮。
 
-- 当前版本：**2.0.1**（DSH 0.3.x；`engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`）
+- 当前版本：**2.0.2**（DSH 0.3.x；`engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`）
 - 许可证：MIT · 零运行时依赖（客户端依赖全部打进 `lib/client.js`）
 - 架构说明：[docs/DESIGN.md](docs/DESIGN.md) · 实现契约：[docs/SPEC.md](docs/SPEC.md)
 
 ## 亮点
 
 - **长文轻装**：一个 436,764 B 的基准文档（163 个标题、40 个代码块、194 个公式）在解析阶段只产生 878 个块外壳；屏幕外的块交给 `content-visibility: auto` 跳过布局与绘制，首屏不运行 194 次 KaTeX，也不运行 highlight.js。隔离环境实测阅读器 DOM 约 3,000 节点（水合后 3,340–3,548），旧版约 40,000。
-- **滚动路径干净**：`scroll` 事件被动监听 → 一次 `requestAnimationFrame` → 直接写进度条 `transform`，**不调用 React setState**。当前章节由 `IntersectionObserver` 稀疏更新；目录、搜索、设置、提示、进度条全部是 `position: fixed` 的 `document.body` portal，滚动正文时不存在吸顶布局。
+- **滚动路径干净**：`scroll` 事件被动监听 → 一次 `requestAnimationFrame` → 直接写进度条 `transform`，**不调用 React setState**。当前章节由 `IntersectionObserver` 稀疏更新；顶部工具栏、目录、搜索、设置、提示、进度条全部是 `position: fixed` 的 `document.body` portal，滚动正文时不存在 sticky 布局。
 - **舒服的排版**：暖纸（纸感）默认主题，另备暖褐、素白、墨夜；无衬线 / 衬线两种正文字体，字号 14–24 px、行距 1.5–2.2、版心 600–980 px，所有主题正文对比度均通过 WCAG AA 校验（≥ 4.5:1）。
 - **目录 + 全文查找 + 键盘**：点击目录跳转并高亮目标块；查找按字面量、大小写不敏感、逐块匹配，Enter / Shift+Enter 逐条跳转；`Ctrl/⌘+F`、`/`、`Esc` 全键盘可用。
 - **流式友好**：流式追加时 160 ms 尾部防抖（最长等待 420 ms）合并重解析；重解析期间保留上一版块，不闪空白；文本未变绝不重复解析。
@@ -48,18 +48,20 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 
 ### 阅读排版与主题
 
-- **四套阅读主题**，全部用 CSS 自定义属性驱动：**纸感**（`paper`，暖纸）、**暖褐**（`sepia`）、**素白**（`light`）、**墨夜**（`dark`）。dock 上的主题按钮按此顺序轮换，设置面板里可直接点选。
+- **四套阅读主题**，全部用 CSS 自定义属性驱动：**纸感**（`paper`，暖纸）、**暖褐**（`sepia`）、**素白**（`light`）、**墨夜**（`dark`）。顶栏上的主题按钮按此顺序轮换，设置面板里可直接点选。
+- **顶部工具栏**：固定在阅读窗格上沿（宿主标签 / 路径栏下方，`--v2-pane-top`），不随正文滚动；左侧显示当前文档标题，右侧依次是目录、搜索、主题、设置与 A− / A+ 字号快捷控制。它是 fixed portal，不参与滚动锚点；按窗格宽度自适应（< 600 px 只留图标，< 430 px 隐藏标题）。
 - **排版可调**：正文字号 14–24 px、行距 1.5–2.2、版心宽度 600–980 px（每档 20 px）、正文字体「无衬线 / 衬线」；「恢复默认」一键回到 17 px / 1.8 / 760 / 无衬线。
 - **自动记忆**：设置保存在当前浏览器 profile 的 `localStorage`（键 `dsh.bmr.v2.settings`），跨文档、跨会话复用；存储不可用、配额满或 JSON 损坏时安全回退到默认值并提示。
 - **报道式头部**：标题取自文档地址（没有地址时回退到第一个标题），下方显示估算字数、预计阅读分钟数、标题数；流式生成时显示「生成中…」；文末有「完」标记。
 - **空状态**：空文档 / 仅 frontmatter 的文档显示「暂无内容」，不渲染工具栏；标题、正文与目录区域都带中英文界面文案（按 `navigator.language` 自动选择 zh / en）。
 - **响应式**：版心宽度取 `min(100%, var(--v2-content-width))`；在 1440×900 和约 600 px 宽的右侧预览栏都能舒适阅读；浮层锚定在预览窗格（`--v2-pane-left/width/right`），不会按整窗乱飘。
-- **无障碍**：进度条带 `role="progressbar"` 与 `aria-valuenow`（仅在整数百分比变化时写入）；面板是带 `aria-label` 的 `role="dialog"`；dock 按钮有 `aria-expanded`/`aria-pressed`；toast 为 `role="status"`；支持 `prefers-reduced-motion`（跳转改为瞬时）与 `:focus-visible`。
+- **无障碍**：进度条带 `role="progressbar"` 与 `aria-valuenow`（仅在整数百分比变化时写入）；面板是带 `aria-label` 的 `role="dialog"`；顶栏按钮有 `aria-expanded`/`aria-pressed`；toast 为 `role="status"`；支持 `prefers-reduced-motion`（跳转改为瞬时）与 `:focus-visible`。
 - **Markdown 支持**：GFM 表格、删除线、任务列表复选框（只读）、标题 h1–h6、段落、引用、有序 / 无序 / 嵌套列表、分隔线、行内代码、图片、链接、加粗 / 斜体、自动链接（`linkify`）；YAML frontmatter 被剥离，不计入正文与统计；原始 HTML 一律转义显示。
 
 ### 数学公式与代码块
 
-- **公式（KaTeX）**：解析阶段只输出占位符（`data-v2-tex` 带原始 TeX，block 的 `text` 也包含原始 TeX，因此可被全文查找命中）；块进入视口 600 px 内才调用 `katex.render`，输出 HTML + `aria-label` 原文。支持行内 `$…$` / `\(…\)`（也允许 `$ x $` 这种外侧带空格的写法）、块级 `$$…$$`、`\[…\]`、Typora 风格多行 `$ … $`（`$` 独占一行或 `$  公式` 开头、`$` 结束）以及裸 `\begin{equation}` / `\begin{align}` / `\begin{gather}` / `\begin{alignat}` / `align*` 等环境（`multline` 自动映射为 `gathered`，`eqnarray` 映射为 `aligned`）；支持行内 `$$…$$`、多行块公式与转义美元符；像 `$5`、`$x$2` 这类金额/边界写法保持普通文本。
+- **公式（KaTeX）**：解析阶段只输出占位符（`data-v2-tex` 带原始 TeX，block 的 `text` 也包含原始 TeX，因此可被全文查找命中）；块进入视口 600 px 内才调用 `katex.render`，输出 HTML + `aria-label` 原文。支持行内 `$…$` / `\(…\)`（也允许 `$ x $` 这种外侧带空格的写法）、块级 `$$…$$`、`\[…\]`、Typora 风格多行 `$ … $`（`$` 独占一行或 `$  公式` 开头、`$` 结束）以及裸 `\begin{equation}` / `\begin{align}` / `\begin{gather}` / `\begin{alignat}` / `align*` 等环境（`multline` 自动映射为 `gathered`，`eqnarray` 映射为 `aligned`）；支持行内 `$$…$$`、多行块公式与转义美元符；像 `$5`、`$x$2` 这类金额/边界写法保持普通文本。KaTeX 固定为 **0.18.7**，与当前宿主页面加载的 KaTeX CSS 版本一致，上下标、分式与 `\varphi_1^{\circ\prime}` 这类带上下标的公式都会使用原版 script 比例（0.16 的 HTML 与宿主 0.18 CSS 类名不匹配，会把上下标放大成 1em）；升级宿主时需同步核对版本。
+- **公式排版与溢出**：行内公式默认 `overflow-x: visible`，短公式不会再出现滚动条；只有实测宽度超出可用行宽 6 px 以上才加 `.is-wide` 启用自身横向滚动。宽度测量在 rAF 中批量读取后统一写入（不占 5 ms 水合时间片），窗口 / 字号 / 版心变化后会重新判定；块级公式保留横向滚动。
 - **化学式与单位（mhchem）**：已装载 KaTeX 的 mhchem 扩展，支持 `\ce{H2O + CO2 -> H2CO3}`、`\pu{123 kJ mol-1}`；对笔记中常见的轻微不合规 TeX 会在解析失败后自动修复重试（`F^-'` 会修成 `F^{-'}` 形式、`\text{PbI_2}` → `\text{PbI\_2}`）；`\label` / `\eqref` / `\ref` / `\nonumber` / `\notag` / `\bm` / `\degree` 等作为兼容宏提供（不维护跨公式编号索引）。仍然无法解析的公式回退显示原始 TeX。
 - **代码（highlight.js core）**：注册的常见语言包括 javascript、typescript、python、json、bash/shell、xml/html、css、markdown、cpp、c、java、go、rust、sql、yaml、diff 及常见别名（`js`、`ts`、`sh`、`py`、`yml`…）。未知语言保持纯文本；语言标签与 Copy 按钮在块水合时添加。
 - **按需水合**：水合范围固定为视口外 600 px 的观察带。观察器只把命中的块按到视口距离排队（屏幕内块优先）；滚动停下约 380 ms 后，先按当下视口位置重排一次队列（滚动中早已划过的块可能在屏幕外），再以 ≤5 ms 时间片逐个调用 `hydrateBlock`，且每个时间片最多水合一个含公式 / 代码的块（普通文本块可连续水合）；只有用户滚动输入（wheel / touch / 拖动滚动条 / 翻页导航键）才会重置空闲计时，用户输入期间暂停、停稳后补齐；内容可见性测量、滚动锚定或程序化滚动引起的 `scroll` 事件不会阻塞水合；静态打开时立即开始。每个块只水合一次（`isBlockHydrated` 幂等）。水合失败有逐节点 `try/catch`，公式回退成 TeX 原文，代码回退成未高亮代码。
@@ -79,7 +81,7 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 - 输入即查找：`findMatches(blocks, query)` 对每个块的纯文本做**字面量、大小写不敏感、非重叠、从左到右**的匹配，查询首尾空白会被去掉；空查询不返回结果。正则元字符（`.`、`+`、`(`、`$`…）按普通字符处理，CJK 也能查。
 - 搜索范围包括代码块原文与公式 TeX 原文，但**不包括** Markdown 链接目标地址与 HTML 属性；不匹配跨块短语。
 - 面板显示全部命中数；结果列表最多渲染前 60 条（DOM 保护），其余仍可通过 Enter / 下一处逐条跳转；输入新查询自动跳到第一处。
-- 跳转：点击结果会跳到对应块并闪烁，查找面板保持打开；`Esc` 关闭面板并把焦点还回 dock 按钮；点击面板外也会关闭。
+- 跳转：点击结果会跳到对应块并闪烁，查找面板保持打开；`Esc` 关闭面板并把焦点还回顶栏按钮；点击面板外也会关闭。
 
 ### 设置面板
 
@@ -90,11 +92,11 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 
 | 操作 | 结果 |
 | --- | --- |
-| `Ctrl+F` / `⌘F` | 打开并聚焦文档查找（阅读器 / 面板 / dock 内；不抢宿主其他输入框） |
+| `Ctrl+F` / `⌘F` | 打开并聚焦文档查找（阅读器 / 面板 / 顶栏内；不抢宿主其他输入框） |
 | `/` | 不在输入框时打开查找 |
 | `Enter` / `Shift+Enter`（查找输入框内） | 下一处 / 上一处匹配，并跳转 + 闪烁目标块 |
-| `Esc` | 关闭当前面板；焦点回到对应 dock 按钮。没有面板打开时交给宿主处理（例如关闭预览） |
-| 点击 dock：目录 / 搜索 / 主题 / 设置 | 打开面板、轮换主题或打开设置 |
+| `Esc` | 关闭当前面板；焦点回到对应顶栏按钮。没有面板打开时交给宿主处理（例如关闭预览） |
+| 点击顶栏：目录 / 搜索 / 主题 / 设置 / A−、A+ | 打开面板、轮换主题、打开设置或调整字号 |
 | 点击目录项 | 跳到对应块、闪烁约 1.2 秒并关闭目录；平滑滚动跟随 reduced-motion |
 | 点击搜索结果 | 跳到对应块并闪烁；查找面板保持打开，方便继续 Enter 步进 |
 | 点击面板外 | 关闭面板 |
@@ -107,9 +109,9 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 1. **解析一次**：稳定的文本在 `useLayoutEffect` 中立即解析；流式更新走 160 ms 尾部防抖 + 420 ms 最大等待；相同文本复用解析缓存，Reader 也跳过未变化文本；全局复用一个 markdown-it 实例。
 2. **块即虚拟化单位**：顶层 Markdown 块 → 878 个 `.v2-block` 包装器（每个里面是解析好的 HTML 字符串）→ `content-visibility: auto` + `contain-intrinsic-size: auto <估算>`。CSS 先按块类型给出基线估算（heading 56 / code 240 / math 96 / table 220 / list 120 / blockquote 120 / hr 40 px）；Reader 再按当前字号、行距、版心列宽和块内容（文字长度、代码行数、列表项数、表格行数）用 `estimateBlockHeight()` 算出更贴近真实高度的估算并内联到每个包装器，减少首次测量前的滚动条 / 进度漂移。在 436 KB 基准长文上，逐块估算给出的初始 `scrollHeight` 约 228.8k px，真实高度约 223.5k px（约 +2.4%），比纯类型估算接近得多。浏览器自己跳过屏幕外块的布局、绘制与命中测试；没有虚拟列表窗口、没有回收导致的白屏。
 3. **按需、分片水合**：`IntersectionObserver`（根为宿主 scroller，`rootMargin: 600px 0px`）只把接近视口的块排队；滚动停下约 380 ms 后（静态打开立即）按当下视口位置重排队列，并以 ≤5 ms 时间片调用 `hydrateBlock`，屏幕内块优先于 overscan 缓冲，每个时间片最多水合一个含公式 / 代码的块；仅用户滚动输入（wheel / touch / 拖动滚动条 / 翻页导航键）会重置空闲计时，用户输入期间暂停，程序化滚动或锚定不阻塞水合；远处 194 个公式与 40 个代码块在首屏保持轻量占位。
-4. **滚动零 React 状态**：被动 `scroll` → rAF → 直接写 `progressFill.style.transform`；`aria-valuenow` 只在整数百分比变化时改；没有吸顶元素，没有任何布局读取在滚动处理器里。
+4. **滚动零 React 状态**：被动 `scroll` → rAF → 直接写 `progressFill.style.transform`；`aria-valuenow` 只在整数百分比变化时改；没有 sticky 元素（顶部工具栏是 fixed portal），没有任何布局读取在滚动处理器里。
 5. **当前章节稀疏提交**：独立 `IntersectionObserver` + 函数式 `setActiveId`，相同 id 返回旧值不触发渲染；目录是 fixed portal，该状态变化不会影响正文布局。
-6. **浮层不占位**：进度条、dock、目录 / 搜索 / 设置面板、toast 全部 `createPortal(…, document.body)` + `position: fixed`；`scripts/check.mjs` 会拒绝任何 `position: sticky` 或丢失 `content-visibility` 的回归。
+6. **浮层不占位**：进度条、顶部工具栏、目录 / 搜索 / 设置面板、toast 全部 `createPortal(…, document.body)` + `position: fixed`；`scripts/check.mjs` 会拒绝任何 `position: sticky` 或丢失 `content-visibility` 的回归。
 7. **流式不闪空**：重解析提交前继续显示上一版块；切换文档时清理查询、高亮、面板、计时器等瞬时状态，不强制改动宿主滚动位置。
 
 ### 实测（bench-dev 最终基准）
@@ -149,7 +151,7 @@ parseDocument(text) ──► blocks[{ id, index, type, html, text, level?, lang
 | [src/client/parser.js](src/client/parser.js) | `parseDocument` / `findMatches`：markdown-it、frontmatter 剥离、公式与代码占位、标题、纯文本投影、统计、查找 |
 | [src/client/hydrate.js](src/client/hydrate.js) | `hydrateBlock` / `isBlockHydrated`：KaTeX、highlight.js core 语言、语言标签、Copy 按钮、错误降级 |
 | [src/client/Reader.jsx](src/client/Reader.jsx) | 文档壳、解析调度、两个 IntersectionObserver、进度 rAF、跳转/闪烁、查找与键盘状态、进度条 portal |
-| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock`、`OutlinePanel`、`SearchPanel`、`SettingsPanel`、`Toast`（全部 fixed portal） |
+| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock`（顶部工具栏）、`OutlinePanel`、`SearchPanel`、`SettingsPanel`、`Toast`（全部 fixed portal） |
 | [src/client/settings.js](src/client/settings.js) | 4 套主题、默认设置、范围钳制、localStorage 安全读写、`buildCssVars` |
 | [src/client/icons.jsx](src/client/icons.jsx) | 手绘 24 px 内联 SVG 图标，无图标依赖 |
 | [src/client/vendor-css.js](src/client/vendor-css.js) | 水合后的 highlight.js token 配色（用 `--v2-syn-*` 变量适配主题），按需注入 `<style>` |
@@ -186,7 +188,7 @@ Reader 还暴露只读的 `window.__V2_BENCH__` 遥测（水合排队 / 时间�
 
 - **全部本地**：没有网络请求、没有第三方服务、没有遥测；文档内容只在当前页面内存中解析与显示；阅读设置只写当前 profile 的 `localStorage`（`dsh.bmr.v2.settings`）。插件不读取、不修改源 Markdown 文件。
 - **原始 HTML 不执行**：`html: false`，尖括号与 & 会被转义；外链新标签页 + `noopener`；图片可指向文档提供的地址（与普通 Markdown 阅读器一致，图片由浏览器加载）。
-- **没有 v1 功能**：批注 / 高亮 / 选区问 Agent / 原位查找高亮 / 目录内公式 / 吸顶工具栏 / 当前章节标签 / 自定义主题与字体全部不包含在 v2。目录和搜索结果只会跳转并闪烁目标块，不做正文内文本高亮。
+- **没有 v1 功能**：批注 / 高亮 / 选区问 Agent / 原位查找高亮 / 目录内公式 / 当前章节标签 / 自定义主题与字体全部不包含在 v2；顶部工具栏只提供目录、搜索、主题、设置与字号快捷控制。目录和搜索结果只会跳转并闪烁目标块，不做正文内文本高亮。
 - **查找边界**：字面量、逐块、非重叠；不支持正则与跨块短语；链接 URL 不参与；最多渲染前 60 条结果（总数与逐条跳转不受限）；结果列表只渲染前 60 条，超出部分通过 Enter / 下一处继续跳转。
 - **性能边界**：冷开含宿主完整启动约 1.1 s（到阅读器约 0.8 s），软开约 0.5 s；5 s 快速滚轮期间 42–48 次 `content-visibility` 布局高于 SPEC ≤8 目标，但没有 >50 ms 的帧、Long Task 或 LoAF；关闭 CV 的消融更差，故保留 CV auto。详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
 - **按需渲染边界**：公式与代码在块进入视口前 600 px 观察带前是占位符；水合在用户滚动输入期间暂停，停下约 380 ms 后按 ≤5 ms 时间片（每个时间片最多一个含公式 / 代码的块）补齐，因此快速滚动时占位可能保持到停止后。缺少 `IntersectionObserver` 时不会水合（DSH Web 基于 Chromium，具备该能力）。`content-visibility` 的块高度在首次测量前使用逐块估算值（由字号 / 行距 / 列宽 / 内容量推导，通常很接近真实高度，但仍是估算），快速跳到未测量区域时滚动条或进度可能轻微归位；目录与查找跳转会在停下后校正一次。

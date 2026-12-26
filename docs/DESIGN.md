@@ -1,6 +1,6 @@
 # Better Markdown Reading v2 — architecture & design notes
 
-> Status: 2.0.1 (from-scratch rewrite + extended math syntax, 2026-12-25). User documentation lives in [README.zh.md](../README.zh.md) (primary) and [README.md](../README.md). The implementation contract is [SPEC.md](SPEC.md).
+> Status: 2.0.2 (from-scratch rewrite + extended math syntax + top toolbar & KaTeX 0.18.7 alignment, 2026-12-26). User documentation lives in [README.zh.md](../README.zh.md) (primary) and [README.md](../README.md). The implementation contract is [SPEC.md](SPEC.md).
 
 ## Why a rewrite
 
@@ -67,6 +67,8 @@ The initial open pays for parsing and creating lightweight HTML strings, not for
 
 `hydrateBlock(el, block)` is idempotent (`isBlockHydrated` checks a marker). It renders KaTeX for math placeholders and highlight.js (core + registered common languages) inside code blocks, adds a language label and copy button, and catches every error so a bad formula or language can never throw into React render. Unknown code languages stay plain. On a KaTeX parse error it retries after two safe repairs (prime double-superscripts and raw underscores inside `\text{…}`), then falls back to raw TeX. Observers are torn down and the queue cleared on reparse/unmount.
 
+KaTeX is pinned to **0.18.7**, the version whose CSS the DSH host page loads. The 0.16 bundle emitted `.base`/`.sizing` HTML while the host 0.18.7 stylesheet styles `.katex-base`/`.katex-sizing`, so scripts silently rendered at 1em; matching versions restores the normal 0.7em script size, fractions and stacked sub/superscripts. Inline math is shrink-to-fit with `overflow-x: visible` by default; after hydration a batched rAF reads `scrollWidth/clientWidth` for all newly rendered inline formulas, then adds `.is-wide` only when the overhang exceeds 6px (one read pass, one write pass, outside the hydration slices). `refreshMathFit(root)` repeats this after pane/font/width changes. Short formulas get no scrollbar; long inline and block formulas scroll horizontally.
+
 Why 600 px: it is roughly one screen of headroom, so typography is ready before it scrolls into view, while far-away blocks stay unhydrated for the whole first open. Deferring to idle plus ≤5 ms slices (one heavy block at most) means even near-viewport hydration cannot create one long task right after a scroll burst.
 
 ### 4. Scroll path: refs and rAF only
@@ -80,7 +82,7 @@ There is no `setState` in the scroll handler. `activeId` comes from a second Int
 
 ### 5. Fixed portals, never sticky
 
-`.v2-progress`, `.v2-dock`, `.v2-panel` and `.v2-toast` are rendered with `createPortal(…, document.body)`. They are `position: fixed` siblings of the host app and are not descendants of the scroller, so they cannot participate in its layout. Theme variables from `buildCssVars(settings)` are applied inline on `.v2-reader` and mirrored onto `<html>` while mounted so portalled chrome inherits the exact palette; `data-v2-theme` is the CSS fallback. The reader also publishes the scroller's viewport box as `--v2-pane-left/width/right` (on mount, scroller resize and window resize) so fixed chrome anchors to the document pane rather than the whole app window. `scripts/check.mjs` fails the build check if `position: sticky` appears anywhere, if the chrome lacks `position: fixed`, or if the block rule loses `content-visibility`.
+`.v2-progress`, `.v2-dock`, `.v2-panel` and `.v2-toast` are rendered with `createPortal(…, document.body)`. They are `position: fixed` siblings of the host app and are not descendants of the scroller, so they cannot participate in its layout. The `.v2-dock` is now the top toolbar: a 46px bar fixed to the pane's top edge (`--v2-pane-top`, same left/width as the pane), showing the current title, Outline / Search / Theme / Settings and A− / A+ controls. `.v2-reader` reserves 52px top padding for it, the progress line sits at its bottom edge, and panels open at +60px; no `sticky` element or scroll listener is involved. Narrow pane widths switch to icon-only (`is-compact`, < 600px) and hide the title (`is-narrow`, < 430px). Theme variables from `buildCssVars(settings)` are applied inline on `.v2-reader` and mirrored onto `<html>` while mounted so portalled chrome inherits the exact palette; `data-v2-theme` is the CSS fallback. The reader also publishes the scroller's viewport box as `--v2-pane-left/width/right` (on mount, scroller resize and window resize) so fixed chrome anchors to the document pane rather than the whole app window. `scripts/check.mjs` fails the build check if `position: sticky` appears anywhere, if the chrome lacks `position: fixed`, or if the block rule loses `content-visibility`.
 
 ### 6. Search over the plain-text projection
 
@@ -97,9 +99,9 @@ There is no `setState` in the scroll handler. `activeId` comes from a second Int
 | `src/index.js` | Host marker plugin (name + no-op `apply`). No runtime code. |
 | `src/client/index.jsx` | Client entry: registers the `md/markdown` document preview and the `sidebar.right.tab.document` slot, exports `Reader`. |
 | `src/client/parser.js` | `parseDocument` / `findMatches` — markdown-it, math/code placeholders, headings, stats, search projection. |
-| `src/client/hydrate.js` | `hydrateBlock` / `isBlockHydrated` — KaTeX, highlight.js, copy button, error containment. |
+| `src/client/hydrate.js` | `hydrateBlock` / `isBlockHydrated` — KaTeX (0.18.7), highlight.js, copy button, tolerant TeX repair, batched inline math fit, error containment. |
 | `src/client/Reader.jsx` | Document shell, parse scheduling, observers, scroll/jump/search/keyboard state, portals for progress. |
-| `src/client/ui.jsx` | Fixed portal chrome: `FloatingDock`, `OutlinePanel`, `SearchPanel`, `SettingsPanel`, `Toast`. |
+| `src/client/ui.jsx` | Fixed portal chrome: `FloatingDock` (the top toolbar), `OutlinePanel`, `SearchPanel`, `SettingsPanel`, `Toast`. |
 | `src/client/settings.js` | Themes, defaults, fonts, clamping, localStorage persistence, `buildCssVars`. |
 | `src/client/icons.jsx` | Hand-drawn 24 px inline SVG icon set (no icon dependency). |
 | `src/client/styles.css` | Article typography, themes via CSS variables, block virtualization, fixed chrome, responsive + reduced motion. |
