@@ -192,32 +192,303 @@ function mathInlineRule(state, silent) {
     return true
   }
 
-  // Opening delimiter must not be followed by whitespace (avoids prices like '$ 5').
+  // Two shapes are accepted:
+  //  * tight:  $x^2$ — same strict rules as before (single line, closing must
+  //    hug content, not followed by a digit) so "$5 and $10. inline $x$2"
+  //    stays plain text.
+  //  * padded: $ x^2 $ — spaces inside the delimiters are allowed and may
+  //    wrap onto a second soft line (still inside one paragraph). This is
+  //    what Typora/Pandoc-ish exports commonly produce.
   const next = src.charCodeAt(pos + 1)
-  if (next === 0x20 || next === 0x09 || next === 0x0a || next === 0x0d) return false
-
+  const padded = next === 0x20 || next === 0x09 || next === 0x0a || next === 0x0d || next === 0x24
   let end = -1
   for (let i = pos + 1; i < max; i++) {
     const ch = src.charCodeAt(i)
-    if (ch === 0x0a || ch === 0x0d) break // inline math is single-line
+    if (!padded && (ch === 0x0a || ch === 0x0d)) break
     if (ch === 0x5c) { i++; continue } // skip escaped character
     if (ch !== 0x24) continue
-    const prev = src.charCodeAt(i - 1)
-    if (prev === 0x20 || prev === 0x09) break // closing '$' must hug content
     const after = i + 1 < max ? src.charCodeAt(i + 1) : 0
+    if (after === 0x24) { i++; continue } // do not break a $$ pair apart
     if (after >= 0x30 && after <= 0x39) break // avoid '$x$2' currency-ish cases
+    if (!padded) {
+      const prev = src.charCodeAt(i - 1)
+      if (prev === 0x20 || prev === 0x09) break // tight closing must hug content
+    }
     end = i
     break
   }
   if (end === -1) return false
-  const tex = src.slice(pos + 1, end)
-  if (!tex || tex.trim() === '') return false
+  const tex = src.slice(pos + 1, end).trim()
+  if (!tex) return false
   if (!silent) {
     const token = state.push('math_inline', 'math', 0)
     token.content = tex
     token.markup = '$'
   }
   state.pos = end + 1
+  return true
+}
+
+// ── Extended math delimiters: \(...\), \[...\], $ ... $ blocks, environments ─
+// Pandoc/Typora/MathJax-style notes commonly use these in addition to $...$
+// and $$...$$. They all produce the same math placeholder tokens, so lazy
+// KaTeX hydration, search, reading stats and the no-eager-typeset rule stay
+// unchanged. None of these rules run inside fenced code (block rules sit
+// before the fence rule) or inline code spans (inline rule sits before escape;
+// backticks consume their content before inline math can see it).
+
+function countBackslashesBefore(src, index, min) {
+  let count = 0
+  for (let k = index - 1; k >= min && src.charCodeAt(k) === 0x5c; k--) count++
+  return count
+}
+
+// \( ... \) inline and \[ ... \] display. Must be registered before the
+// markdown-it escape rule, otherwise "\(" is turned into a literal "(".
+function mathDelimitedInlineRule(state, silent) {
+  const src = state.src
+  const pos = state.pos
+  const max = state.posMax
+  if (pos + 1 >= max || src.charCodeAt(pos) !== 0x5c) return false
+  const opener = src.charCodeAt(pos + 1)
+  let close = ''
+  let display = false
+  if (opener === 0x28) {
+    close = '\\)'
+  } else if (opener === 0x5b) {
+    close = '\\]'
+    display = true
+  } else {
+    return false
+  }
+  const start = pos + 2
+  let end = src.indexOf(close, start)
+  while (end !== -1 && end < max) {
+    if ((countBackslashesBefore(src, end, start) & 1) === 0) break
+    end = src.indexOf(close, end + 2)
+  }
+  if (end === -1 || end >= max) return false
+  const tex = src.slice(start, end).trim()
+  if (!tex) return false
+  if (!silent) {
+    const token = state.push(display ? 'math_inline_display' : 'math_inline', 'math', 0)
+    token.content = tex
+    token.markup = display ? '\\[' : '\\('
+    if (display) token.meta = { display: true }
+  }
+  state.pos = end + 2
+  return true
+}
+
+// \[ ... \] display math at the start of a line (may span lines).
+function mathBracketBlockRule(state, startLine, endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  const src = state.src
+  const startPos = state.bMarks[startLine] + state.tShift[startLine]
+  const firstEnd = state.eMarks[startLine]
+  if (startPos + 1 >= firstEnd) return false
+  if (src.charCodeAt(startPos) !== 0x5c || src.charCodeAt(startPos + 1) !== 0x5b) return false
+
+  let closeLine = -1
+  let closePos = -1
+  let line = startLine
+  let searchFrom = startPos + 2
+  while (line < endLine) {
+    const lineStart = line === startLine ? startPos + 2 : state.bMarks[line] + state.tShift[line]
+    const lineEnd = state.eMarks[line]
+    let idx = src.indexOf('\\]', Math.max(searchFrom, lineStart))
+    while (idx !== -1 && idx < lineEnd) {
+      if ((countBackslashesBefore(src, idx, lineStart) & 1) === 0) {
+        closePos = idx
+        closeLine = line
+        break
+      }
+      idx = src.indexOf('\\]', idx + 2)
+    }
+    if (closePos !== -1) break
+    line++
+    if (line < endLine) searchFrom = state.bMarks[line] + state.tShift[line]
+  }
+  if (closePos === -1) return false
+  if (src.slice(closePos + 2, state.eMarks[closeLine]).trim() !== '') return false
+  let tex = ''
+  if (closeLine === startLine) {
+    tex = src.slice(startPos + 2, closePos).trim()
+  } else {
+    // Slice line by line so blockquote/list prefixes (" > ") are stripped.
+    const parts = [src.slice(startPos + 2, firstEnd)]
+    for (let l = startLine + 1; l < closeLine; l++) {
+      parts.push(src.slice(state.bMarks[l] + state.tShift[l], state.eMarks[l]))
+    }
+    parts.push(src.slice(state.bMarks[closeLine] + state.tShift[closeLine], closePos))
+    tex = parts.join('\n').trim()
+  }
+  if (!tex) return false
+  if (silent) return true
+
+  const token = state.push('math_block', 'math', 0)
+  token.block = true
+  token.content = tex
+  token.markup = '\\['
+  token.map = [startLine, closeLine + 1]
+  state.line = closeLine + 1
+  return true
+}
+
+function hasUnescapedDollar(text) {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 0x5c) { i++; continue }
+    if (text.charCodeAt(i) === 0x24) return true
+  }
+  return false
+}
+
+// Return the content before a trailing closing "$" (or "" for a lone "$"),
+// or null when the line does not end with an unescaped single dollar.
+function dollarLineContent(text) {
+  const t = text.replace(/[ \t\r]+$/, '')
+  if (!t.endsWith('$') || t.endsWith('$$')) return null
+  let backslashes = 0
+  for (let k = t.length - 2; k >= 0 && t.charCodeAt(k) === 0x5c; k--) backslashes++
+  if ((backslashes & 1) === 1) return null
+  return t.slice(0, -1).trim()
+}
+
+// Typora-style single-dollar display block:
+//   $  first formula line
+//   next line
+//   $
+// (also the common "$" alone on the opening line). Closing is tolerated at
+// the end of the last content line ("... = 1 $"). Blank lines abort the
+// scan, which keeps a stray "$" from swallowing unrelated prose.
+function mathDollarBlockRule(state, startLine, endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  const src = state.src
+  const startPos = state.bMarks[startLine] + state.tShift[startLine]
+  const firstEnd = state.eMarks[startLine]
+  if (startPos >= firstEnd) return false
+  if (src.charCodeAt(startPos) !== 0x24) return false
+  if (startPos + 1 < firstEnd && src.charCodeAt(startPos + 1) === 0x24) return false // $$ handled elsewhere
+  const firstText = src.slice(startPos + 1, firstEnd)
+  // "$x$ ..." at line start is inline math; leave it to the inline rule.
+  // A tight opening without a same-line closing dollar may still open a
+  // multi-line block ("$2\\mathrm{Fe^{3+}}+...\\n$"), which some exports emit.
+  if (firstText !== '' && !/^[ \t]/.test(firstText) && hasUnescapedDollar(firstText)) return false
+
+  const opening = firstText.trim()
+  const parts = []
+  let closeLine = -1
+  if (opening !== '') {
+    const sameLine = dollarLineContent(firstText)
+    if (sameLine === '') return false // "$ $" is empty math; leave it alone
+    if (sameLine !== null) {
+      if (!sameLine) return false
+      parts.push(sameLine)
+      closeLine = startLine
+    } else {
+      parts.push(opening)
+    }
+  }
+  if (closeLine === -1) {
+    let line = startLine + 1
+    for (; line < endLine; line++) {
+      const ls = state.bMarks[line] + state.tShift[line]
+      const le = state.eMarks[line]
+      const text = src.slice(ls, le)
+      const t = text.trim()
+      if (t === '') return false
+      if (t === '$') {
+        closeLine = line
+        break
+      }
+      const before = dollarLineContent(t)
+      if (before !== null) {
+        if (before) parts.push(before)
+        closeLine = line
+        break
+      }
+      parts.push(t)
+    }
+  }
+  if (closeLine === -1) return false
+  const tex = parts.join('\n').trim()
+  if (!tex) return false
+  if (silent) return true
+
+  const token = state.push('math_block', 'math', 0)
+  token.block = true
+  token.content = tex
+  token.markup = '$'
+  token.map = [startLine, closeLine + 1]
+  state.line = closeLine + 1
+  return true
+}
+
+// Bare display environments: \begin{equation} ... \end{equation}, align,
+// gather, alignat, etc. KaTeX supports most amsmath display environments;
+// multline/eqnarray are mapped to KaTeX's gathered/aligned equivalents and
+// displaymath/math simply drop their wrapper. Unknown environments stay text.
+const MATH_ENV_NAMES = new Set([
+  'equation', 'equation*', 'align', 'align*', 'alignat', 'alignat*',
+  'gather', 'gather*', 'gathered', 'multline', 'multline*', 'flalign', 'flalign*',
+  'eqnarray', 'eqnarray*', 'displaymath', 'math', 'aligned', 'alignedat',
+  'split', 'cases', 'dcases', 'array', 'darray', 'matrix', 'pmatrix', 'bmatrix',
+  'Bmatrix', 'vmatrix', 'Vmatrix', 'smallmatrix', 'CD',
+])
+
+function wrapMathEnvironment(env, body) {
+  if (env === 'displaymath' || env === 'math') return body
+  if (/^multline\*?$/.test(env)) return '\\begin{gathered}' + body + '\\end{gathered}'
+  if (/^(eqnarray|flalign)\*?$/.test(env)) return '\\begin{aligned}' + body + '\\end{aligned}'
+  return '\\begin{' + env + '}' + body + '\\end{' + env + '}'
+}
+
+function mathEnvBlockRule(state, startLine, endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  const src = state.src
+  const startPos = state.bMarks[startLine] + state.tShift[startLine]
+  const firstEnd = state.eMarks[startLine]
+  if (startPos + 6 >= firstEnd) return false
+  if (src.charCodeAt(startPos) !== 0x5c) return false // backslash
+  const m = /^\\begin\{([A-Za-z*]+)\}/.exec(src.slice(startPos, firstEnd))
+  if (!m) return false
+  const env = m[1]
+  if (!MATH_ENV_NAMES.has(env)) return false
+  const openTag = m[0]
+  const endTag = '\\end{' + env + '}'
+  const bodyStart = startPos + openTag.length
+  const endPos = src.indexOf(endTag, bodyStart)
+  if (endPos === -1) return false
+  const lineEndIdx = src.indexOf('\n', endPos)
+  const tailEnd = lineEndIdx === -1 ? src.length : lineEndIdx
+  if (src.slice(endPos + endTag.length, tailEnd).replace(/\r$/, '').trim() !== '') return false
+
+  let closeLine = startLine
+  for (let k = startPos; k < endPos + endTag.length; k++) {
+    if (src.charCodeAt(k) === 0x0a) closeLine++
+  }
+  let body
+  if (closeLine === startLine) {
+    body = src.slice(bodyStart, endPos).trim()
+  } else {
+    // Slice line by line so blockquote/list prefixes (" > ") are stripped.
+    const parts = [src.slice(bodyStart, state.eMarks[startLine])]
+    for (let l = startLine + 1; l < closeLine; l++) {
+      parts.push(src.slice(state.bMarks[l] + state.tShift[l], state.eMarks[l]))
+    }
+    const closeLineStart = state.bMarks[closeLine] + state.tShift[closeLine]
+    parts.push(src.slice(closeLineStart, endPos))
+    body = parts.join('\n').trim()
+  }
+  if (!body) return false
+  if (silent) return true
+
+  const token = state.push('math_block', 'math', 0)
+  token.block = true
+  token.content = wrapMathEnvironment(env, body)
+  token.markup = openTag
+  token.map = [startLine, closeLine + 1]
+  state.line = closeLine + 1
   return true
 }
 
@@ -259,7 +530,12 @@ function taskListRule(state) {
   }
 }
 
-md.block.ruler.before('fence', 'math_block', mathBlockRule, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
+const MATH_ALT = ['paragraph', 'reference', 'blockquote', 'list']
+md.block.ruler.before('fence', 'math_block', mathBlockRule, { alt: MATH_ALT })
+md.block.ruler.before('math_block', 'math_bracket_block', mathBracketBlockRule, { alt: MATH_ALT })
+md.block.ruler.before('math_block', 'math_dollar_block', mathDollarBlockRule, { alt: MATH_ALT })
+md.block.ruler.before('math_block', 'math_env_block', mathEnvBlockRule, { alt: MATH_ALT })
+md.inline.ruler.before('escape', 'math_delimited_inline', mathDelimitedInlineRule)
 md.inline.ruler.after('escape', 'math_inline', mathInlineRule)
 md.core.ruler.push('v2_task_list', taskListRule)
 

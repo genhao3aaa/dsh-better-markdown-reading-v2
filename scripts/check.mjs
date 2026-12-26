@@ -250,6 +250,7 @@ if (pkg) {
     return Object.keys(pkg.exports).length + ' exports'
   })
 
+
   check('every runtime export target is covered by package.json "files"', () => {
     const files = Array.isArray(pkg.files) ? pkg.files : []
     const covered = rel => files.some(entry => {
@@ -1022,6 +1023,67 @@ if (parserApi) {
     return 'escaped attrs; $5 / \\$5 / $x$2 stay plain; $$ in paragraph handled'
   })
 
+  check('extended math: \\(...\\), \\[...\\], padded $ x $, Typora $ blocks and currency safety', () => {
+    const paren = parseDocument('Inline \\(a^2+b^2=c^2\\) and \\(x\\).')
+    assert.equal(paren.blocks.length, 1)
+    assert.equal((paren.blocks[0].html.match(/class="v2-math-inline"/g) || []).length, 2, 'two \\(...\\) placeholders')
+    assert.ok(paren.blocks[0].html.includes('data-v2-tex="a^2+b^2=c^2"'))
+    assert.equal(paren.blocks[0].text, 'Inline a^2+b^2=c^2 and x.')
+    const heading = parseDocument('# Energy \\(E=mc^2\\)')
+    assert.equal(heading.headings[0].text, 'Energy E=mc^2')
+    assert.ok(heading.blocks[0].html.includes('v2-math-inline'))
+
+    const bracket = parseDocument('\\[\nE = mc^2\n\\]\n\nBefore \\[y=2\\] after')
+    assert.equal(bracket.blocks[0].type, 'math')
+    assert.equal(bracket.blocks[0].html, '<div class="v2-math-block" data-v2-tex="E = mc^2"></div>')
+    assert.equal(bracket.blocks[1].text, 'Before y=2 after')
+    assert.ok(bracket.blocks[1].html.includes('v2-math-display'))
+
+    const blocks = parseDocument('$\nK = \\frac{a}{b}\n$\n\n$  [\\mathrm{H^+}] = C\n $\n\n$  x = 1 $')
+    assert.deepEqual(blocks.blocks.map(b => b.type), ['math', 'math', 'math'])
+    assert.equal(blocks.blocks[0].text, 'K = \\frac{a}{b}')
+    assert.equal(blocks.blocks[1].text, '[\\mathrm{H^+}] = C')
+    assert.equal(blocks.blocks[2].text, 'x = 1')
+    assert.equal(blocks.blocks[0].html, '<div class="v2-math-block" data-v2-tex="K = \\frac{a}{b}"></div>')
+
+    const tight = parseDocument('$2\\mathrm{Fe^{3+}}+\\mathrm{Sn^{2+}}\\rightleftharpoons\n$')
+    assert.equal(tight.blocks.length, 1)
+    assert.equal(tight.blocks[0].type, 'math')
+    assert.ok(tight.blocks[0].text.startsWith('2\\mathrm{Fe^{3+}}'))
+
+    const padded = parseDocument('Value $ x^2 + y^2 $ end, and $z$.')
+    assert.equal((padded.blocks[0].html.match(/class="v2-math-inline"/g) || []).length, 2, 'two inline math spans')
+    assert.ok(padded.blocks[0].html.includes('data-v2-tex="x^2 + y^2"'))
+    assert.ok(padded.blocks[0].html.includes('data-v2-tex="z"'))
+
+    const prices = parseDocument('Price is $5 and $10. Costs \\$5 and \\$6. inline $x$2 stays.')
+    assert.ok(!prices.blocks[0].html.includes('v2-math'), 'currency-like dollars must stay text')
+    return 'paren/bracket inline+block, Typora dollar blocks, tight block, padded inline; currency safe'
+  })
+
+  check('extended math: environments, blockquote prefixes and code safety', () => {
+    const env = parseDocument('\\begin{equation}\nE = mc^2\n\\end{equation}')
+    assert.equal(env.blocks[0].type, 'math')
+    assert.equal(env.blocks[0].text, '\\begin{equation}E = mc^2\\end{equation}')
+    assert.ok(env.blocks[0].html.includes('\\begin{equation}'))
+    const align = parseDocument('\\begin{align}\na &= b \\\\\nc &= d\n\\end{align}')
+    assert.equal(align.blocks[0].type, 'math')
+    assert.ok(align.blocks[0].text.includes('\\begin{align}a &= b \\\\'))
+    const multi = parseDocument('\\begin{multline}\na+b\\\\\nc\n\\end{multline}')
+    assert.ok(multi.blocks[0].text.includes('\\begin{gathered}'))
+    assert.ok(multi.blocks[0].text.includes('\\end{gathered}'))
+    const quoted = parseDocument('> Inline \\(x\\)\n>\n> \\[\n> E=mc^2\n> \\]\n\n> $\n> K = 1\n> $\n')
+    assert.equal(quoted.blocks.length, 2)
+    assert.ok(quoted.blocks[0].html.includes('data-v2-tex="E=mc^2"'), 'blockquote bracket content must strip > prefixes')
+    assert.ok(quoted.blocks[1].html.includes('data-v2-tex="K = 1"'))
+    const tick = String.fromCharCode(96)
+    const safe = parseDocument(tick + '\\(x\\)' + tick + ' and ' + tick + '\\[y\\]' + tick + '\n\n' + tick + tick + tick + 'md\n\\(a\\)\n\\[\nb\n\\]\n$\nc\n$\n' + tick + tick + tick + '\n')
+    assert.ok(!safe.blocks[0].html.includes('v2-math'), 'inline code must not become math')
+    assert.equal(safe.blocks[1].type, 'code')
+    assert.ok(!safe.blocks[1].html.includes('v2-math'), 'fenced code must not become math')
+    return 'equation/align/multline mapping; blockquote prefixes stripped; code spans/fences safe'
+  })
+
   check('inline fixture: task list, ordered list, blockquote, table and hr', () => {
     const task = inlineDoc.blocks[6]
     assert.equal(task.type, 'list')
@@ -1424,6 +1486,19 @@ await checkAsync('hydrate.js imports in Node and pure guards are safe on non-DOM
   assert.equal(hydrateApi.isBlockHydrated({}), false)
   assert.equal(hydrateApi.hydrateBlock(null), false)
   return 'hydrateBlock(null) false, isBlockHydrated(null/{}) false'
+})
+
+await checkAsync('hydrate math compatibility: mhchem \\ce/\\pu and tolerant repair', async () => {
+  const url = pathToFileURL(path.join(root, 'src/client/hydrate.js')).href + '?mathcheck=' + Date.now()
+  const hydrateApi = await import(url)
+  assert.equal(typeof hydrateApi.repairMathTex, 'function')
+  assert.equal(hydrateApi.repairMathTex("[\\mathrm F^-']=0.01"), "[\\mathrm F^{-'}]=0.01")
+  assert.equal(hydrateApi.repairMathTex('[\\mathrm{I^-}]_{\\text{PbI_2}}'), '[\\mathrm{I^-}]_{\\text{PbI\\_2}}')
+  const katex = (await import('katex')).default
+  assert.ok(katex.renderToString('\\ce{H2O + CO2 -> H2CO3}', { throwOnError: true }).length > 1000, 'mhchem ce')
+  assert.ok(katex.renderToString('\\pu{123 kJ mol-1}', { throwOnError: true }).length > 500, 'mhchem pu')
+  assert.ok(katex.renderToString("\\mathrm F^{-'}", { throwOnError: true }).length > 100)
+  return 'mhchem ce/pu registered; prime and text-underscore repairs'
 })
 
 check('per-block height estimates are content-aware and applied inline; window.__V2_BENCH__ telemetry exposed', () => {

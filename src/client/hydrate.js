@@ -12,6 +12,7 @@
  */
 
 import katex from 'katex'
+import 'katex/contrib/mhchem' // \ce{}, \pu{} chemistry formulas (mhchem)
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
@@ -102,7 +103,27 @@ const KATEX_OPTIONS = {
   strict: 'ignore',
   trust: false,
   output: 'html', // HTML only: ~half the DOM nodes of htmlAndMathml; aria-label keeps the TeX readable
-  macros: { '\\RR': '\\mathbb{R}', '\\NN': '\\mathbb{N}', '\\ZZ': '\\mathbb{Z}' },
+  // Lightweight package compatibility so common notes port cleanly to KaTeX.
+  // \label/\eqref/\ref are no-ops or textual refs (no cross-reference index).
+  macros: {
+    '\\RR': '\\mathbb{R}', '\\NN': '\\mathbb{N}', '\\ZZ': '\\mathbb{Z}',
+    '\\R': '\\mathbb{R}', '\\N': '\\mathbb{N}', '\\Z': '\\mathbb{Z}',
+    '\\C': '\\mathbb{C}', '\\Q': '\\mathbb{Q}',
+    '\\label': '\\phantom{#1}', '\\eqref': '(\\text{#1})', '\\ref': '\\text{#1}',
+    '\\nonumber': '', '\\notag': '',
+    '\\bm': '\\boldsymbol{#1}', '\\degree': '^{\\circ}',
+  },
+}
+
+// Some notes contain slightly malformed TeX that MathJax/generic LaTeX engines
+// accept. KaTeX is stricter; on a parse error retry after two safe repairs:
+//  - double superscript with a prime: F^-'  -> F^{-'}
+//  - raw "_" inside \text{...}:        \text{PbI_2} -> \text{PbI\_2}
+export function repairMathTex(tex) {
+  let out = String(tex)
+  out = out.replace(/\^([0-9]+|\\?[A-Za-z]+|[+\-])'/g, "^{$1'}")
+  out = out.replace(/\\text\{([^{}]*)\}/g, (m, inner) => '\\text{' + inner.replace(/(^|[^\\])_/g, '$1\\_') + '}')
+  return out
 }
 
 function hydrateMathNode(node) {
@@ -113,14 +134,28 @@ function hydrateMathNode(node) {
     node.classList.add('is-hydrated', 'v2-math-fallback')
     return
   }
-  try {
-    katex.render(tex, node, Object.assign({}, KATEX_OPTIONS, { displayMode }))
+  const options = Object.assign({}, KATEX_OPTIONS, { displayMode })
+  const finish = repaired => {
     node.classList.add('is-hydrated')
+    if (repaired) { try { node.setAttribute('data-v2-repaired', '1') } catch (_) {} }
     try {
       node.setAttribute('role', 'math')
       node.setAttribute('aria-label', tex)
     } catch (_) {}
+  }
+  try {
+    katex.render(tex, node, options)
+    finish(false)
   } catch (_) {
+    let fixed = ''
+    try { fixed = repairMathTex(tex) } catch (__) {}
+    if (fixed && fixed !== tex) {
+      try {
+        katex.render(fixed, node, options)
+        finish(true)
+        return
+      } catch (__) {}
+    }
     try {
       node.textContent = tex
       node.classList.add('is-hydrated', 'v2-math-fallback')
