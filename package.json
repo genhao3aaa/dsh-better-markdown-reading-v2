@@ -1,6 +1,6 @@
 {
   "name": "dsh-better-markdown-reading-v2",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "A from-scratch, virtualized, buttery-smooth Markdown reader for DeepSeek Harness document previews.",
   "license": "MIT",
   "type": "module",
@@ -31,7 +31,7 @@
     "test": "node scripts/check.mjs"
   },
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.1 <0.5.0-0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 <5"

@@ -6,7 +6,7 @@ English | [中文](README.zh.md)
 
 v2 is not a theme layered on the host renderer. It turns Markdown into top-level blocks with `markdown-it`, renders only lightweight block shells, and defers KaTeX typesetting and highlight.js highlighting until a block approaches the viewport. The goal is simple: **open fast, scroll smoothly, read comfortably**. v1's annotations, Ask-Agent and typeset outline math are intentionally out of scope; v2's top toolbar keeps only outline, search, theme, settings and quick font-size controls.
 
-- Current version: **2.0.2** (DSH 0.3.x; `engines.dsh` is `>=0.3.0-rc.1 <0.4.0-0`)
+- Current version: **2.0.3** (DSH 0.3.x–0.4.x, verified on 0.4.0-rc.1; `engines.dsh` is `>=0.3.0-rc.1 <0.5.0-0`)
 - License: MIT · zero runtime dependencies (all client dependencies are bundled into `lib/client.js`)
 - Architecture notes: [docs/DESIGN.md](docs/DESIGN.md) · implementation contract: [docs/SPEC.md](docs/SPEC.md)
 

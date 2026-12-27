@@ -292,7 +292,7 @@ if (pkg) {
   })
 
   check('engines.dsh and cordis peer range are declared', () => {
-    assert.equal(pkg.engines && pkg.engines.dsh, '>=0.3.0-rc.1 <0.4.0-0')
+    assert.equal(pkg.engines && pkg.engines.dsh, '>=0.3.0-rc.1 <0.5.0-0')
     assert.match(pkg.peerDependencies && pkg.peerDependencies['@deepseek-ai/cordis'], /^>=4\.0\.1 <5$/)
     return 'dsh ' + pkg.engines.dsh
   })

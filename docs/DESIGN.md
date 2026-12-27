@@ -1,6 +1,6 @@
 # Better Markdown Reading v2 — architecture & design notes
 
-> Status: 2.0.2 (from-scratch rewrite + extended math syntax + top toolbar & KaTeX 0.18.7 alignment, 2026-12-26). User documentation lives in [README.zh.md](../README.zh.md) (primary) and [README.md](../README.md). The implementation contract is [SPEC.md](SPEC.md).
+> Status: 2.0.3 (DSH 0.4.0-rc.1 compatibility update; otherwise the 2.0.2 from-scratch rewrite + extended math syntax + top toolbar & KaTeX 0.18.7 alignment, 2026-12-26). User documentation lives in [README.zh.md](../README.zh.md) (primary) and [README.md](../README.md). The implementation contract is [SPEC.md](SPEC.md).
 
 ## Why a rewrite
 
