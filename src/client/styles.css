@@ -585,6 +585,7 @@
 .v2-block[data-v2-type="list"] { contain-intrinsic-size: auto 120px; }
 .v2-block[data-v2-type="blockquote"] { contain-intrinsic-size: auto 120px; }
 .v2-block[data-v2-type="hr"] { contain-intrinsic-size: auto 40px; }
+.v2-block[data-v2-type="anchor"] { contain-intrinsic-size: auto 0px; }
 
 .v2-block[data-v2-type="paragraph"] { padding-block: var(--v2-rhythm); }
 .v2-block[data-v2-type="heading"] { padding-block: 0; }
@@ -594,6 +595,7 @@
 .v2-block[data-v2-type="table"] { padding-block: calc(var(--v2-rhythm) * 1.5); }
 .v2-block[data-v2-type="math"] { padding-block: var(--v2-rhythm); }
 .v2-block[data-v2-type="hr"] { padding-block: 19px; }
+.v2-block[data-v2-type="anchor"] { padding-block: 0; line-height: 0; }
 .v2-block[data-v2-type="other"] { padding-block: var(--v2-rhythm); }
 
 .v2-blocks > .v2-block:first-child { padding-top: 0; }
@@ -754,6 +756,24 @@
   outline: 2px solid var(--v2-accent, #a5481f);
   outline-offset: 2px;
 }
+
+/* Pure empty <a id/name> anchors from Markdown exports are jump targets only:
+   zero footprint, never selectable, and offset by the fixed reader toolbar when
+   scrolled into view programmatically. */
+.v2-reader .v2-anchor {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  vertical-align: baseline;
+  pointer-events: none;
+  scroll-margin-top: 24px;
+}
+
+/* A standalone anchor block must not create a line box/strut; its span is the
+   block-level zero-height jump target while inline heading/paragraph anchors
+   keep the inline-block form above. */
+.v2-block[data-v2-type="anchor"] .v2-anchor { display: block; }
 
 /* Inline code */
 .v2-reader :not(pre) > code {

@@ -526,7 +526,7 @@ check('every .v2-block declares content-visibility: auto + contain-intrinsic-siz
 })
 
 check('per-type contain-intrinsic-size estimates match the spec', () => {
-  const expected = { heading: '56px', code: '240px', math: '96px', table: '220px', list: '120px', blockquote: '120px', hr: '40px' }
+  const expected = { heading: '56px', code: '240px', math: '96px', table: '220px', list: '120px', blockquote: '120px', hr: '40px', anchor: '0px' }
   const missing = []
   for (const [type, px] of Object.entries(expected)) {
     const typeRe = new RegExp('data-v2-type\\s*=\\s*["\']?' + type + '["\']?')
@@ -576,6 +576,7 @@ check('reader chrome stays above rightbar content but below all DSH host overlay
 const CONTRACT_CLASSES = [
   'v2-reader', 'v2-hero', 'v2-title', 'v2-stats', 'v2-blocks', 'v2-block', 'v2-footer', 'v2-empty',
   'v2-code', 'v2-code-lang', 'v2-copy', 'v2-math-inline', 'v2-math-block',
+  'v2-anchor',
   'v2-progress', 'v2-progress-fill', 'v2-dock', 'v2-dock-btn', 'v2-panel', 'v2-panel-head', 'v2-panel-close',
   'v2-outline-item', 'v2-outline-level-1', 'v2-outline-level-2', 'v2-outline-level-3', 'v2-outline-level-4', 'v2-outline-level-5', 'v2-outline-level-6',
   'v2-search-input', 'v2-search-count', 'v2-search-actions', 'v2-btn', 'v2-settings-row', 'v2-theme-grid',
@@ -1191,6 +1192,89 @@ if (parserApi) {
     return 'gfm inline formatting, safe links, lazy images, escaped HTML'
   })
 
+  check('anchors: pure empty anchors become invisible jump targets without swallowing list content', () => {
+    const source = [
+      '- [One](#s1)',
+      '- [Two](#s2)',
+      '',
+      '- bullet before anchor',
+      '<a id="s2"></a>',
+      '## 2 Heading',
+      '',
+      '## 3 Heading <a name="s3"></a>',
+      '',
+      '<a id="a"></a><a id="b"></a>',
+      '',
+      'Para <a id="inline"></a> tail',
+    ].join('\n')
+    const out = parseDocument(source)
+    const anchorBlocks = out.blocks.filter(block => block.type === 'anchor')
+    assert.equal(anchorBlocks.length, 2, 'standalone anchor lines must become their own zero-height blocks')
+    assert.ok(anchorBlocks.every(block => block.text === ''), 'anchor blocks must contribute no visible text')
+    assert.ok(anchorBlocks[0].html.includes('id="s2"') && anchorBlocks[0].html.includes('data-v2-anchor="1"'), 's2 anchor missing')
+    assert.equal((anchorBlocks[0].html.match(/class="v2-anchor"/g) || []).length, 1, 's2 should be one anchor span')
+    assert.ok(anchorBlocks[1].html.includes('id="a"') && anchorBlocks[1].html.includes('id="b"'), 'multiple anchors missing')
+    const headingTwo = out.blocks.find(block => block.type === 'heading' && block.text === '2 Heading')
+    assert.ok(headingTwo, 'heading after anchor missing')
+    assert.equal(out.blocks[out.blocks.indexOf(headingTwo) - 1].type, 'anchor', 'anchor must precede the heading as its own block')
+    const list = out.blocks.find(block => block.type === 'list')
+    assert.ok(!list.html.includes('class="v2-anchor"'), 'anchor line after a list must not remain trapped inside a list item')
+    const headingThree = out.blocks.find(block => block.type === 'heading' && block.text === '3 Heading')
+    assert.ok(headingThree && headingThree.html.includes('<span class="v2-anchor" id="s3"'), 'inline heading anchor missing')
+    assert.ok(headingThree.html.includes('3 Heading <span'), 'heading content must stay visible before its hidden anchor')
+    assert.deepEqual(out.headings.map(heading => heading.text), ['2 Heading', '3 Heading'], 'heading text must exclude anchors')
+    const paragraph = out.blocks.find(block => block.type === 'paragraph' && block.text.includes('Para'))
+    assert.ok(paragraph && paragraph.html.includes('v2-anchor" id="inline"'), 'inline paragraph anchor missing')
+    assert.ok(!paragraph.text.includes('<a'), 'inline anchor markup must not leak into searchable text')
+    return 'standalone/multiple/heading/inline anchors hidden; list preserved; heading text clean'
+  })
+
+  check('anchors: unsafe or non-empty raw HTML stays escaped; code samples stay literal', () => {
+    const raw = [
+      '<a id="x" onclick="alert(1)"></a>',
+      '<a id="x" href="javascript:alert(1)"></a>',
+      '<a id="x">visible</a>',
+      '<a id="x" style="color:red"></a>',
+      '<script>alert(1)</script>',
+      '<a id="mid"></a><script>alert(1)</script>',
+      '<a id="bad id"></a>',
+    ].join('\n\n')
+    const out = parseDocument(raw)
+    const allHtml = out.blocks.map(block => block.html).join('\n')
+    assert.ok(!allHtml.includes('<a '), 'unsafe raw anchor markup must never be emitted')
+    assert.ok(!allHtml.includes('<script'), 'raw script markup must never be emitted')
+    assert.ok(!allHtml.includes('<img'), 'raw image markup must never be emitted')
+    assert.ok(out.blocks[0].html.includes('&lt;a id=&quot;x&quot; onclick=&quot;alert(1)&quot;&gt;'), 'event-handler anchor must be escaped')
+    assert.ok(allHtml.includes('&lt;a id=&quot;x&quot;&gt;visible&lt;/a&gt;'), 'non-empty anchor must remain visible escaped text')
+    assert.ok(allHtml.includes('&lt;a id=&quot;x&quot; href=&quot;javascript:alert(1)&quot;&gt;'), 'href anchor must be escaped')
+    assert.ok(allHtml.includes('&lt;a id=&quot;bad id&quot;&gt;'), 'unsafe id with whitespace must be escaped')
+    assert.ok(allHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'script must be escaped')
+    const mixed = out.blocks.find(block => block.html.includes('id="mid"'))
+    assert.ok(mixed && mixed.html.includes('<span class="v2-anchor" id="mid"'), 'safe anchor beside unsafe HTML should still hide')
+    assert.ok(mixed && mixed.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'unsafe HTML beside an anchor must stay escaped')
+
+    const code = ['`<a id="inline-code"></a>`', '', FENCE + 'html', '<a id="inside"></a>', FENCE].join('\n')
+    const codeDoc = parseDocument(code)
+    const codeHtml = codeDoc.blocks.map(block => block.html).join('')
+    assert.ok(!codeHtml.includes('v2-anchor'), 'anchors inside code must not become jump targets')
+    assert.ok(codeDoc.blocks[0].html.includes('<code>&lt;a id=&quot;inline-code&quot;&gt;&lt;/a&gt;</code>'), 'inline-code anchor sample must stay literal')
+    const fenced = codeDoc.blocks.find(block => block.type === 'code')
+    assert.ok(fenced && fenced.text === '<a id="inside"></a>', 'fenced-code anchor sample must stay literal and not be isolated')
+    return 'event/href/style/non-empty/script raw HTML escaped; adjacent safe anchor hidden; inline/fenced code literal'
+  })
+
+  check('anchors: hash-only links stay in-reader while external and file links keep target=_blank', () => {
+    const doc = parseDocument('[one](#s1) [encoded](#%E4%B8%AD%E6%96%87) [top](#) [external](https://example.org/#s1) [relative](other.md#s1)')
+    const html = doc.blocks[0].html
+    assert.ok(html.includes('<a href="#s1" data-v2-anchor-link="s1">one</a>'), 'internal link missing data-v2-anchor-link or still has target=_blank')
+    assert.ok(html.includes('href="#%E4%B8%AD%E6%96%87" data-v2-anchor-link="中文"'), 'encoded fragment must decode to the anchor id')
+    assert.ok(html.includes('<a href="#" data-v2-anchor-link="">top</a>'), 'bare # link must be marked as top')
+    assert.ok(html.includes('<a href="https://example.org/#s1" target="_blank" rel="noreferrer noopener">external</a>'), 'external fragment link must still open in a new tab')
+    assert.ok(html.includes('<a href="other.md#s1" target="_blank" rel="noreferrer noopener">relative</a>'), 'relative file link must still open in a new tab')
+    assert.equal((html.match(/data-v2-anchor-link=/g) || []).length, 3, 'only hash-only links should be marked internal')
+    return '3 hash-only links marked for in-reader scroll; external/relative file links keep target=_blank'
+  })
+
   check('images: parseDocument rewrites local sources with document context and preserves pure-parser output', () => {
     const source = '![图2 原文 Fig. 6：TS7 与 TS7-a 的失真-相互作用分析](images/NJC2026_fig6.png)'
     const httpBase = 'http://127.0.0.1:51187/'
@@ -1533,6 +1617,19 @@ check('local images resolve from the file resource absolutePath and reparse when
   assert.match(readerSrc, /previous\.imageBaseUri\s*===\s*imageBaseUri\s*&&\s*previous\.documentPath\s*===\s*documentPath/, 'parse cache must include image context')
   assert.match(readerSrc, /!streaming\s*\|\|\s*!sameDoc\s*\|\|\s*previous\.text\s*===\s*''\s*\|\|\s*previous\.text\s*===\s*text\s*\|\|\s*!sameImages/, 'metadata arrival must commit without streaming debounce')
   return 'useResource -> absolutePath -> imageContext -> safeParse; metadata arrival reparses immediately'
+})
+
+check('in-page hash links are delegated to the reader scroller; anchor blocks estimate at zero height', () => {
+  assert.match(readerSrc, /if \(type === 'anchor'\) return 0/, 'anchor blocks must estimate at 0px')
+  assert.match(cssSource, /\.v2-block\[data-v2-type="anchor"\]\s*\{[^}]*padding-block:\s*0;[^}]*line-height:\s*0;/, 'anchor block must not create a line box/strut')
+  assert.match(cssSource, /\.v2-block\[data-v2-type="anchor"\]\s+\.v2-anchor\s*\{[^}]*display:\s*block;/, 'standalone anchor span must become block-level zero-height')
+  assert.match(readerSrc, /a\[data-v2-anchor-link\]/, 'Reader must delegate clicks from marked anchor links')
+  assert.match(readerSrc, /getAttribute\('data-v2-anchor-link'\)/, 'Reader must read the anchor destination')
+  assert.match(readerSrc, /host\.querySelectorAll\('\[id\]'\)/, 'Reader must resolve anchor ids without interpolating selectors')
+  assert.match(readerSrc, /jumpToBlock\(block, \{ offset: JUMP_OFFSET, smooth: true, flash: !following \}\)/, 'anchor links must use the shared offset jump')
+  assert.match(readerSrc, /if \(!anchorId\)[\s\S]{0,400}?scroller\.scrollTo\(\{ top: 0/, 'bare # links must return to the top')
+  assert.match(readerSrc, /if \(following\) flashBlock\(following\)/, 'section anchors should flash the following heading block')
+  return 'anchor click delegation -> jumpToBlock; zero-height estimate; bare # -> top'
 })
 
 check('all persistent chrome is portalled under document.body and fixed', () => {

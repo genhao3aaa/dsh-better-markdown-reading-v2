@@ -7,8 +7,9 @@
  * independently), outline headings, plain searchable text and reading stats.
  *
  * Rules enforced here:
- *  - html: false (raw HTML is escaped, never injected), linkify: true,
- *    typographer: false, breaks: false.
+ *  - html: false (raw HTML is escaped, never injected). The only recognized
+ *    raw HTML is an empty pure <a id/name="…"></a> anchor, which becomes an
+ *    invisible jump target; linkify: true, typographer: false, breaks: false.
  *  - Code fences and $...$ / $$...$$ math become inert placeholders that
  *    hydrate.js typesets/highlights later, only when a block scrolls near.
  *  - Leading YAML frontmatter is stripped (README/docs metadata, not content).
@@ -52,6 +53,169 @@ function collapseWhitespace(value) {
 function stripTrailingNewline(value) {
   const text = value == null ? '' : String(value)
   return text.endsWith('\n') ? text.slice(0, -1) : text
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Document anchors and in-page links
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A pure, empty anchor: <a id="…"></a>, <a name="…"></a>, both attributes, or
+// a self-closing form. Only the id/name attribute(s) are accepted; href,
+// event handlers, styling, classes and non-empty contents all stay escaped
+// text because they are ordinary raw HTML under html:false.
+const ANCHOR_OPEN_RE = /^<a(?=[\s/>])((?:\s+[a-zA-Z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/i
+const ANCHOR_CLOSE_RE = /^\s*<\/a\s*>/i
+const ANCHOR_ATTR_RE = /\s+([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+const ANCHOR_ID_RE = /^[^\s"'<>&`=]+$/u
+
+/** Parse one pure empty anchor at src[pos], or return null without consuming. */
+function parsePureAnchor(src, pos) {
+  if (src.charCodeAt(pos) !== 0x3c) return null
+  const opening = ANCHOR_OPEN_RE.exec(src.slice(pos))
+  if (!opening) return null
+  let end = pos + opening[0].length
+  if (opening[2] !== '/') {
+    const closing = ANCHOR_CLOSE_RE.exec(src.slice(end))
+    if (!closing) return null
+    end += closing[0].length
+  }
+
+  let id = ''
+  let sawId = false
+  let sawName = false
+  let covered = 0
+  const attrs = opening[1]
+  ANCHOR_ATTR_RE.lastIndex = 0
+  let attr
+  while ((attr = ANCHOR_ATTR_RE.exec(attrs)) !== null) {
+    if (attr.index !== covered) return null
+    covered = attr.index + attr[0].length
+    const name = attr[1].toLowerCase()
+    if (name !== 'id' && name !== 'name') return null
+    if (name === 'id' ? sawId : sawName) return null
+    if (name === 'id') sawId = true
+    else sawName = true
+    const value = attr[2] !== undefined ? attr[2] : attr[3] !== undefined ? attr[3] : attr[4] !== undefined ? attr[4] : ''
+    if (!value || value.length > 200 || !ANCHOR_ID_RE.test(value)) return null
+    if (name === 'id' || !id) id = value
+  }
+  if (!id || covered !== attrs.length) return null
+  return { id, length: end - pos }
+}
+
+function anchorInlineRule(state, silent) {
+  if (state.src.charCodeAt(state.pos) !== 0x3c) return false
+  const anchor = parsePureAnchor(state.src, state.pos)
+  if (!anchor) return false
+  if (!silent) {
+    const token = state.push('doc_anchor', 'span', 0)
+    token.meta = { id: anchor.id }
+  }
+  state.pos += anchor.length
+  return true
+}
+
+function anchorSpanHtml(id) {
+  return '<span class="v2-anchor" id="' + escapeAttr(id) + '" data-v2-anchor="1" aria-hidden="true"></span>'
+}
+
+/** Return the inline token when a paragraph contains only anchor spans/whitespace. */
+function anchorOnlyInline(tokens, start, end) {
+  if (!tokens[start] || tokens[start].type !== 'paragraph_open') return null
+  let inline = null
+  for (let k = start; k <= end; k += 1) {
+    const token = tokens[k]
+    if (token.type === 'inline') {
+      if (inline) return null
+      inline = token
+    } else if (token.type !== 'paragraph_open' && token.type !== 'paragraph_close') {
+      return null
+    }
+  }
+  if (!inline || !Array.isArray(inline.children) || inline.children.length === 0) return null
+  let anchors = 0
+  for (const child of inline.children) {
+    if (child.type === 'doc_anchor') {
+      anchors += 1
+      continue
+    }
+    if (child.type === 'text' || child.type === 'text_special' || child.type === 'softbreak' || child.type === 'hardbreak') {
+      if (String(child.content || '').trim() === '') continue
+    }
+    return null
+  }
+  return anchors > 0 ? inline : null
+}
+
+/**
+ * Decode a hash-only link target. Returns null for external/other links, ''
+ * for a bare '#' (top of the document), otherwise the fragment id.
+ */
+function internalAnchorId(href) {
+  if (typeof href !== 'string' || href.length === 0 || href.charCodeAt(0) !== 0x23) return null
+  if (href.length === 1) return ''
+  try {
+    return decodeURIComponent(href.slice(1))
+  } catch (_error) {
+    return href.slice(1)
+  }
+}
+
+/** Whether a whole source line consists only of pure empty anchor tags. */
+function pureAnchorLine(line) {
+  const text = line.trim()
+  if (!text) return false
+  let pos = 0
+  let count = 0
+  while (pos < text.length) {
+    while (pos < text.length && /\s/.test(text[pos])) pos += 1
+    if (pos >= text.length) break
+    const anchor = parsePureAnchor(text, pos)
+    if (!anchor) return false
+    pos += anchor.length
+    count += 1
+  }
+  return count > 0
+}
+
+/**
+ * Give standalone pure-anchor lines their own paragraph. Without a blank line
+ * before them (common right after a TOC or bullet list), CommonMark would
+ * absorb the anchor into the preceding list item, so a table-of-contents jump
+ * would land on the whole list instead of the section heading. Fenced and
+ * indented code keeps its literal text.
+ */
+function isolateAnchorLines(src) {
+  const lower = src.toLowerCase()
+  if (!lower.includes('<a')) return src
+  const lines = src.split('\n')
+  const out = []
+  let fence = null
+  let changed = false
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const raw = lines[idx]
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    const fenceMatch = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fenceMatch) {
+      const marker = fenceMatch[2]
+      if (!fence) {
+        fence = { char: marker[0], length: marker.length }
+      } else if (marker[0] === fence.char && marker.length >= fence.length && fenceMatch[3].trim() === '') {
+        fence = null
+      }
+      out.push(raw)
+      continue
+    }
+    if (!fence && !/^(?: {4}|\t)/.test(line) && pureAnchorLine(line)) {
+      if (out.length > 0 && out[out.length - 1].trim() !== '') out.push('')
+      out.push(line.trim())
+      if (idx + 1 < lines.length && lines[idx + 1].trim() !== '') out.push('')
+      changed = true
+      continue
+    }
+    out.push(raw)
+  }
+  return changed ? out.join('\n') : src
 }
 
 /** First word of a fence info string, lower-cased (e.g. 'TypeScript title=x' -> 'typescript'). */
@@ -536,6 +700,7 @@ md.block.ruler.before('fence', 'math_block', mathBlockRule, { alt: MATH_ALT })
 md.block.ruler.before('math_block', 'math_bracket_block', mathBracketBlockRule, { alt: MATH_ALT })
 md.block.ruler.before('math_block', 'math_dollar_block', mathDollarBlockRule, { alt: MATH_ALT })
 md.block.ruler.before('math_block', 'math_env_block', mathEnvBlockRule, { alt: MATH_ALT })
+md.inline.ruler.before('text', 'doc_anchor', anchorInlineRule)
 md.inline.ruler.before('escape', 'math_delimited_inline', mathDelimitedInlineRule)
 md.inline.ruler.after('escape', 'math_inline', mathInlineRule)
 md.core.ruler.push('v2_task_list', taskListRule)
@@ -567,13 +732,23 @@ md.renderer.rules.task_checkbox = function (tokens, idx) {
   const checked = tokens[idx].meta && tokens[idx].meta.checked
   return '<input class="v2-task-checkbox" type="checkbox" disabled' + (checked ? ' checked' : '') + ' aria-label="' + (checked ? 'Completed task' : 'Incomplete task') + '">'
 }
+md.renderer.rules.doc_anchor = function (tokens, idx) {
+  const meta = tokens[idx].meta
+  return anchorSpanHtml(meta && meta.id ? meta.id : '')
+}
 
 // Links (including linkified bare URLs) open in a new tab with safe rel.
+// Hash-only links stay in this reader and are delegated to its scroll handler.
 const defaultLinkOpen = md.renderer.rules.link_open || function (tokens, idx, options, env, self) {
   return self.renderToken(tokens, idx, options)
 }
 md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
   const token = tokens[idx]
+  const anchorId = internalAnchorId(token.attrGet('href') || '')
+  if (anchorId !== null) {
+    token.attrSet('data-v2-anchor-link', anchorId)
+    return defaultLinkOpen(tokens, idx, options, env, self)
+  }
   token.attrSet('target', '_blank')
   token.attrSet('rel', 'noreferrer noopener')
   return defaultLinkOpen(tokens, idx, options, env, self)
@@ -734,7 +909,7 @@ function parseUnsafe(source, images) {
         resolveImage: destination => resolveImageDestination(images.baseUri, images.documentPath, destination),
       }
     : {}
-  const tokens = md.parse(src, env)
+  const tokens = md.parse(isolateAnchorLines(src), env)
   const blocks = []
   const headings = []
   const visibleChunks = []
@@ -756,13 +931,19 @@ function parseUnsafe(source, images) {
     }
 
     const index = blocks.length
-    const type = blockTypeOf(first)
+    const anchorOnly = anchorOnlyInline(tokens, i, j)
+    const type = anchorOnly ? 'anchor' : blockTypeOf(first)
     let html = ''
     let text = ''
     let level = 0
     let lang = ''
 
-    if (type === 'heading') {
+    if (type === 'anchor') {
+      html = anchorOnly.children
+        .filter(child => child.type === 'doc_anchor')
+        .map(child => anchorSpanHtml(child.meta && child.meta.id ? child.meta.id : ''))
+        .join('')
+    } else if (type === 'heading') {
       level = parseInt(first.tag.slice(1), 10) || 1
       let inlineToken = null
       for (let k = i; k <= j; k++) {

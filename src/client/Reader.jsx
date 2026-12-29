@@ -457,6 +457,7 @@ function estimateBlockHeight(block, metrics) {
   const length = block && typeof block.text === 'string' ? block.text.length : 0
   const html = block && typeof block.html === 'string' ? block.html : ''
   const type = block && block.type
+  if (type === 'anchor') return 0
   if (type === 'heading') {
     const level = Math.max(1, Math.min(6, Number(block.level) || 1))
     const spec = level === 1 ? [2.02, 1.2, 2.5, 1.05, 14]
@@ -1608,6 +1609,50 @@ export function Reader(props) {
   useEffect(() => {
     if (!hasBlocks || !(paneBox.width > 0)) setQuoteAction(previous => (previous ? null : previous))
   }, [hasBlocks, paneBox.width])
+
+  /* 10e. hash-only links scroll inside this reader instead of opening a new
+         tab. The parser hides pure empty <a> anchors as jump targets and marks
+         these links; a bare '#' returns to the top of the document. */
+  useEffect(() => {
+    const host = blocksRef.current
+    if (!host || !hasBlocks) return undefined
+    const onClick = event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const target = event.target
+      if (!target || typeof target.closest !== 'function') return
+      const link = target.closest('a[data-v2-anchor-link]')
+      if (!link || !host.contains(link)) return
+      event.preventDefault()
+      markReaderInstanceActive(instanceId)
+      const anchorId = link.getAttribute('data-v2-anchor-link') || ''
+      if (!anchorId) {
+        const scroller = getScroller(rootRef.current)
+        if (scroller && typeof scroller.scrollTo === 'function') {
+          scroller.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+        }
+        return
+      }
+      let anchor = null
+      const candidates = host.querySelectorAll('[id]')
+      for (let k = 0; k < candidates.length; k += 1) {
+        if (candidates[k].getAttribute('id') === anchorId) {
+          anchor = candidates[k]
+          break
+        }
+      }
+      if (!anchor) return
+      const block = anchor.closest('.v2-block') || anchor
+      const following = block.getAttribute('data-v2-type') === 'anchor' && block.nextElementSibling
+        && block.nextElementSibling.classList
+        && block.nextElementSibling.classList.contains('v2-block')
+        ? block.nextElementSibling
+        : null
+      jumpToBlock(block, { offset: JUMP_OFFSET, smooth: true, flash: !following })
+      if (following) flashBlock(following)
+    }
+    host.addEventListener('click', onClick)
+    return () => host.removeEventListener('click', onClick)
+  }, [docKey, hasBlocks, instanceId, jumpToBlock, flashBlock])
 
   /* 11. keyboard: Ctrl/Cmd+F or / opens search, Escape closes the open panel.
          Only the reader that owns the event target (or is the active pane)
