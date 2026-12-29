@@ -5,9 +5,10 @@
    Design notes
    ────────────
    • Four paper-inspired palettes (paper / sepia / light / dark). The same
-     values live in settings.js THEMES and are emitted inline on .v2-reader
-     and <html>; the [data-v2-theme] blocks below are the fallback for
-     portalled chrome (dock, panels, toast, progress).
+     values live in settings.js THEMES and are emitted inline on each
+     instance's .v2-reader and portalled chrome roots; the [data-v2-theme]
+     blocks below remain the CSS fallback. Nothing is shared via <html>, so
+     split or floating readers cannot overwrite each other's theme or pane box.
    • Blocks are virtualized with native content-visibility: auto plus
      per-type contain-intrinsic-size estimates. No JS size bookkeeping.
    • No persistent chrome lives inside the reader: everything floating is
@@ -207,9 +208,11 @@
 
   /* Layout knobs derived from user settings. */
   --v2-measure: var(--v2-width, var(--v2-content-width, 760px));
-  /* Fluid sizing keys off the reader pane (mirrored on <html>), not the
-     window: DSH docks the reader in a right sidebar, so a 1440px window can
-     still hold a ~616px reading pane. Falls back to the viewport. */
+  /* Fluid sizing keys off this reader's own pane box (set inline on the
+     reader root and its portal roots), not the window: DSH docks the reader
+     in a right sidebar and can split it into two panes, so a 1440px window
+     can still hold a ~616px (or narrower, split) reading pane. Falls back to
+     the viewport until the pane is measured. */
   --v2-gutter: clamp(22px, calc(var(--v2-pane-width, 100vw) * 0.052), 56px);
   --v2-block-pad: clamp(8px, calc(var(--v2-pane-width, 100vw) * 0.018), 12px);
   --v2-rhythm: calc(var(--v2-font-size, 17px) * 0.5);
@@ -1395,9 +1398,21 @@
 .v2-progress,
 .v2-dock,
 .v2-panel,
-.v2-toast {
+.v2-toast,
+.v2-quote-action {
   --v2-ui-font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
   --v2-mono-fallback: ui-monospace, "Cascadia Code", "Cascadia Mono", "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* DSH 0.4.0-rc.1 layering: rightbar content/floats sit at 60, a DockKit
+     drag gesture shield takes 61, app-cast at 65, DockKit menus/drawer at
+     70/71, modals at 1000 and portalled host menus/tooltips/toasts at 1100.
+     Reader chrome uses the free 62–64 band: above its own pane content but
+     BELOW every host overlay. Do not raise these past 64. */
+  --v2-z-dock: 62;
+  --v2-z-progress: 62;
+  --v2-z-panel: 63;
+  --v2-z-toast: 64;
+  --v2-z-quote: 64;
 
   box-sizing: border-box;
   color: var(--v2-fg, #27221c);
@@ -1413,15 +1428,16 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-:where(.v2-progress, .v2-dock, .v2-panel, .v2-toast) *,
-:where(.v2-progress, .v2-dock, .v2-panel, .v2-toast) *::before,
-:where(.v2-progress, .v2-dock, .v2-panel, .v2-toast) *::after {
+:where(.v2-progress, .v2-dock, .v2-panel, .v2-toast, .v2-quote-action) *,
+:where(.v2-progress, .v2-dock, .v2-panel, .v2-toast, .v2-quote-action) *::before,
+:where(.v2-progress, .v2-dock, .v2-panel, .v2-toast, .v2-quote-action) *::after {
   box-sizing: border-box;
 }
 
 .v2-panel[data-v2-theme="dark"],
 .v2-dock[data-v2-theme="dark"],
-.v2-toast[data-v2-theme="dark"] { color-scheme: dark; }
+.v2-toast[data-v2-theme="dark"],
+.v2-quote-action[data-v2-theme="dark"] { color-scheme: dark; }
 
 .v2-panel ::selection,
 .v2-toast ::selection {
@@ -1437,7 +1453,7 @@
   right: auto;
   width: var(--v2-pane-width, 100vw);
   height: 3px;
-  z-index: 1600;
+  z-index: var(--v2-z-progress);
   background: transparent;
   pointer-events: none;
   overflow: hidden;
@@ -1459,7 +1475,7 @@
   position: fixed;
   left: calc(var(--v2-pane-left, 0px) + var(--v2-pane-width, 100vw) / 2);
   bottom: max(18px, env(safe-area-inset-bottom, 0px) + 12px);
-  z-index: 1610;
+  z-index: var(--v2-z-dock);
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1549,7 +1565,7 @@
      the path bar stay visible above an open panel. */
   top: calc(var(--v2-pane-top, 0px) + 12px);
   right: calc(var(--v2-pane-right, 0px) + 16px);
-  z-index: 1620;
+  z-index: var(--v2-z-panel);
   display: flex;
   flex-direction: column;
   width: min(368px, calc(var(--v2-pane-width, 100vw) - 32px));
@@ -2366,7 +2382,7 @@
   position: fixed;
   left: calc(var(--v2-pane-left, 0px) + var(--v2-pane-width, 100vw) / 2);
   bottom: 84px;
-  z-index: 1630;
+  z-index: var(--v2-z-toast);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2554,6 +2570,8 @@
   .v2-panel *,
   .v2-toast,
   .v2-toast *,
+  .v2-quote-action,
+  .v2-quote-action *,
   .v2-progress * {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
@@ -2563,7 +2581,8 @@
 
   .v2-dock,
   .v2-panel,
-  .v2-toast {
+  .v2-toast,
+  .v2-quote-action {
     animation: none !important;
   }
 
@@ -2579,6 +2598,7 @@
   .v2-panel-close:active,
   .v2-btn:active:not(:disabled),
   .v2-theme-card:active,
+  .v2-quote-action:active,
   .v2-copy:active { transform: none; }
 
   .v2-search-clear.v2-icon-btn:active { transform: translateY(-50%); }
@@ -2596,7 +2616,8 @@
   .v2-progress,
   .v2-dock,
   .v2-panel,
-  .v2-toast { display: none !important; }
+  .v2-toast,
+  .v2-quote-action { display: none !important; }
   .v2-reader {
     background: #ffffff !important;
     background-image: none !important;
@@ -2627,7 +2648,7 @@
 .v2-progress {
   top: calc(var(--v2-pane-top, 0px) + 46px);
   height: 2px;
-  z-index: 1612;
+  z-index: var(--v2-z-progress);
 }
 
 /* The old bottom-centre pill becomes a full-width top bar anchored to the
@@ -2654,7 +2675,7 @@
     0 10px 24px -22px var(--v2-shadow, rgba(60, 44, 26, 0.35));
   transform: none;
   animation: none;
-  z-index: 1610;
+  z-index: var(--v2-z-dock);
 }
 
 .v2-toolbar-lead {
@@ -2819,4 +2840,62 @@
 .v2-reader .v2-math-inline.is-wide::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: color-mix(in srgb, var(--v2-fg, #27221c) 20%, transparent);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   17. Selection quote action — mirror the host's "quote text" affordance
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.v2-quote-action {
+  position: fixed;
+  z-index: var(--v2-z-quote);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--v2-border, #e7e0d4);
+  border-radius: 999px;
+  background: var(--v2-panel-bg, #fffdf9);
+  color: var(--v2-fg, #27221c);
+  font-family: var(--v2-ui-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow:
+    0 1px 2px rgba(40, 30, 20, 0.06),
+    0 12px 28px -12px var(--v2-shadow, rgba(60, 44, 26, 0.30)),
+    0 3px 10px -4px var(--v2-shadow, rgba(60, 44, 26, 0.30));
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.v2-quote-action > svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--v2-accent, #a5481f);
+  pointer-events: none;
+}
+
+.v2-quote-action:hover {
+  background: var(--v2-hover, #f1ebe0);
+  border-color: var(--v2-border-strong, #d3c9b8);
+  color: var(--v2-fg, #27221c);
+}
+
+.v2-quote-action:active { transform: translateY(1px); }
+
+.v2-quote-action:focus-visible {
+  outline: 2px solid var(--v2-focus, rgba(165, 72, 31, 0.38));
+  outline-offset: 2px;
 }

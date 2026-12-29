@@ -45,6 +45,15 @@ export function IconSearch(props) {
   )
 }
 
+export function IconQuote(props) {
+  return (
+    <Svg {...props}>
+      <path d="M9.4 7.5H6.1a3.1 3.1 0 0 0-3.1 3.1v1.7a2.7 2.7 0 0 0 2.7 2.7h1.7c.3 0 .5.2.5.5v1c0 1.1-.7 2-1.9 2.4" />
+      <path d="M20.5 7.5h-3.3a3.1 3.1 0 0 0-3.1 3.1v1.7a2.7 2.7 0 0 0 2.7 2.7h1.7c.3 0 .5.2.5.5v1c0 1.1-.7 2-1.9 2.4" />
+    </Svg>
+  )
+}
+
 export function IconSliders(props) {
   return (
     <Svg {...props}>

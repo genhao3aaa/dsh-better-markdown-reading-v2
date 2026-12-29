@@ -134,6 +134,15 @@ function stripJsComments(source) {
 
 function stripCssComments(css) { return css.replace(/\/\*[\s\S]*?\*\//g, '') }
 
+/** Slice one exported function component out of a stripped module source. */
+function exportedFunctionBody(source, name) {
+  const marker = 'export function ' + name
+  const start = source.indexOf(marker)
+  if (start < 0) return ''
+  const next = source.indexOf('\nexport function ', start + marker.length)
+  return source.slice(start, next < 0 ? undefined : next)
+}
+
 /** Flatten a flat/at-rule-nested stylesheet into selector + declaration rules. */
 function parseCssRules(css) {
   const src = stripCssComments(css)
@@ -536,7 +545,7 @@ check('per-type contain-intrinsic-size estimates match the spec', () => {
 })
 
 check('persistent chrome (progress, dock, panel, toast) is position: fixed', () => {
-  const targets = ['v2-progress', 'v2-dock', 'v2-panel', 'v2-toast']
+  const targets = ['v2-progress', 'v2-dock', 'v2-panel', 'v2-toast', 'v2-quote-action']
   const problems = []
   for (const cls of targets) {
     const { matched, decls } = collectDecls(rules, [cls])
@@ -547,13 +556,30 @@ check('persistent chrome (progress, dock, panel, toast) is position: fixed', () 
   return targets.map(cls => '.' + cls).join(', ')
 })
 
+check('reader chrome stays above rightbar content but below all DSH host overlays', () => {
+  assert.match(cssSource, /--v2-z-dock:\s*62;/, 'dock layer must sit above rightbar floats (60) / gesture shield (61) and below app-cast (65)')
+  assert.match(cssSource, /--v2-z-progress:\s*62;/, 'progress layer token missing')
+  assert.match(cssSource, /--v2-z-panel:\s*63;/, 'panel layer token missing')
+  assert.match(cssSource, /--v2-z-toast:\s*64;/, 'toast layer token missing')
+  assert.match(cssSource, /--v2-z-quote:\s*64;/, 'quote action layer token missing')
+  assert.match(cssSource, /\.v2-progress\s*\{[^}]*z-index:\s*var\(--v2-z-progress\)/)
+  assert.match(cssSource, /\.v2-dock\s*\{[^}]*z-index:\s*var\(--v2-z-dock\)/)
+  assert.match(cssSource, /\.v2-panel\s*\{[^}]*z-index:\s*var\(--v2-z-panel\)/)
+  assert.match(cssSource, /\.v2-toast\s*\{[^}]*z-index:\s*var\(--v2-z-toast\)/)
+  assert.match(cssSource, /\.v2-quote-action\s*\{[^}]*z-index:\s*var\(--v2-z-quote\)/)
+  assert.match(cssSource, /\.v2-dock\.v2-toolbar\s*\{[^}]*z-index:\s*var\(--v2-z-dock\)/)
+  const high = [...stripCssComments(cssSource).matchAll(/z-index:\s*(\d+)/g)].map(m => Number(m[1])).filter(n => n >= 65)
+  assert.deepEqual(high, [], 'no reader z-index may reach host overlays (>=65): ' + high.join(', '))
+  return 'dock/progress 62 < panel 63 < toast/quote 64; uses the free band above rightbar 60/shield 61 and below app-cast 65, DockKit menus 70/71, modals 1000 and host menus/toasts 1100'
+})
+
 const CONTRACT_CLASSES = [
   'v2-reader', 'v2-hero', 'v2-title', 'v2-stats', 'v2-blocks', 'v2-block', 'v2-footer', 'v2-empty',
   'v2-code', 'v2-code-lang', 'v2-copy', 'v2-math-inline', 'v2-math-block',
   'v2-progress', 'v2-progress-fill', 'v2-dock', 'v2-dock-btn', 'v2-panel', 'v2-panel-head', 'v2-panel-close',
   'v2-outline-item', 'v2-outline-level-1', 'v2-outline-level-2', 'v2-outline-level-3', 'v2-outline-level-4', 'v2-outline-level-5', 'v2-outline-level-6',
   'v2-search-input', 'v2-search-count', 'v2-search-actions', 'v2-btn', 'v2-settings-row', 'v2-theme-grid',
-  'v2-theme-card', 'v2-range', 'v2-toast', 'v2-flash',
+  'v2-theme-card', 'v2-range', 'v2-toast', 'v2-flash', 'v2-quote-action',
 ]
 check('CSS class contract from SPEC is present (including .is-active / .is-copied states)', () => {
   const code = stripCssComments(cssSource)
@@ -1422,7 +1448,7 @@ check('all persistent chrome is portalled under document.body and fixed', () => 
   assert.match(readerSrc, /document\.body/)
   assert.match(uiSrc, /createPortal\s*\(/)
   assert.match(uiSrc, /document\.body/)
-  for (const name of ['FloatingDock', 'OutlinePanel', 'SearchPanel', 'SettingsPanel', 'Toast']) {
+  for (const name of ['FloatingDock', 'OutlinePanel', 'SearchPanel', 'SettingsPanel', 'Toast', 'QuoteAction']) {
     assert.match(uiSrc, new RegExp('export function ' + name + '\\s*\\('), 'ui.jsx must export ' + name)
   }
   assert.match(readerSrc, /data-v2-progress/)
@@ -1430,6 +1456,105 @@ check('all persistent chrome is portalled under document.body and fixed', () => 
   assert.match(uiSrc, /data-v2-panel/)
   assert.match(uiSrc, /data-v2-toast/)
   return 'Reader progress + ui.jsx dock/panels/toast -> createPortal(document.body)'
+})
+
+check('chrome tokens and pane geometry are scoped per reader instance, never shared via <html>', () => {
+  assert.match(readerSrc, /const \[paneBox, setPaneBox\] = useState/, 'Reader must keep its pane box in instance state')
+  assert.match(readerSrc, /--v2-pane-left/, 'pane viewport vars must be derived for the instance')
+  assert.match(readerSrc, /scopeStyle/, 'Reader must build an instance-scoped style object')
+  const progressStart = readerSrc.indexOf('const progressNode =')
+  const chromeStart = readerSrc.indexOf('chrome = (', progressStart)
+  assert.ok(progressStart !== -1 && chromeStart > progressStart, 'progress portal block not found')
+  const progressBlock = readerSrc.slice(progressStart, chromeStart)
+  assert.match(progressBlock, /className="v2-progress"/, 'progress portal root missing')
+  assert.match(progressBlock, /style=\{scopeStyle\}/, 'progress portal must receive the instance scope')
+  assert.match(progressBlock, /data-v2-instance=\{instanceId\}/, 'progress portal must carry the instance id')
+  const readerRootStart = readerSrc.indexOf("className={'v2-reader'")
+  assert.ok(readerRootStart !== -1, 'reader root not found')
+  const readerRootAttrs = readerSrc.slice(readerRootStart, readerSrc.indexOf('>', readerRootStart))
+  assert.match(readerRootAttrs, /style=\{scopeStyle\}/, 'reader root must receive the instance scope')
+  assert.match(readerRootAttrs, /data-v2-instance=\{instanceId\}/, 'reader root must carry the instance id')
+  assert.match(readerSrc, /chromeStyle=\{scopeStyle\}/, 'dock/panels/toast must receive the instance scope')
+  assert.match(uiSrc, /chromeStyle = null/, 'ui.jsx components must accept the instance scope')
+  for (const name of ['FloatingDock', 'OutlinePanel', 'SearchPanel', 'SettingsPanel', 'Toast']) {
+    const body = exportedFunctionBody(uiSrc, name)
+    assert.ok(body, 'missing ui.jsx component ' + name)
+    assert.match(body, /style=\{chromeStyle\}/, name + ' root must apply chromeStyle')
+    assert.match(body, /data-v2-instance=\{instanceId\}/, name + ' root must carry data-v2-instance')
+  }
+  const htmlWriteOffenders = []
+  for (const rel of sourceTextFiles.filter(rel => /\.(jsx?)$/.test(rel))) {
+    const code = stripJsComments(read(rel))
+    if (/document\.documentElement\.style\b|document\.documentElement\.setAttribute\(\s*['"]style['"]|\bdocStyle\b/.test(code)) htmlWriteOffenders.push(rel)
+  }
+  assert.deepEqual(htmlWriteOffenders, [], 'client code must not write shared <html> styles: ' + htmlWriteOffenders.join(', '))
+  assert.match(readerSrc, /function isPaneVisible\(scroller, knownRect\)/, 'pane visibility helper missing')
+  assert.match(readerSrc, /if \(!\(rect\.width > 0 && rect\.height > 0\)\) return false/, 'pane measurement must reject unlaid-out panes')
+  assert.match(readerSrc, /style\.visibility === 'hidden'/, 'pane measurement must respect computed visibility')
+  assert.match(readerSrc, /scroller\.closest\('\[inert\], \[aria-hidden="true"\]'\)/, 'pane measurement must respect inert/aria-hidden ancestors')
+  assert.match(readerSrc, /if \(!\(rect\.right > 0 && rect\.bottom > 0 && rect\.left < viewportWidth && rect\.top < viewportHeight\)\) return false/, 'pane measurement must reject panes moved outside the viewport')
+  assert.match(readerSrc, /const visible = isPaneVisible\(scroller, rect\)/, 'pane measurement must use the shared visibility helper')
+  assert.match(readerSrc, /const chromeReady = paneBox\.width > 0/, 'chrome must wait for a measurable pane box')
+  assert.match(readerSrc, /new ResizeObserver\(trigger\)/, 'pane box must follow scroller resize')
+  assert.match(readerSrc, /new IntersectionObserver\(trigger, \{ root: null, threshold: 0 \}\)/, 'pane box must follow intersection/position changes')
+  assert.match(readerSrc, /new MutationObserver\(trigger\)/, 'pane box must follow ancestor attribute/visibility changes')
+  assert.match(readerSrc, /mutationObserver\.observe\(node, \{[\s\S]{0,400}?attributeFilter: \[[\s\S]{0,300}?data-rightbar-fullscreen[\s\S]{0,100}?\]/, 'ancestor visibility/layout mutations must be observed')
+  assert.match(readerSrc, /function isHostOverlayOpen\(\)/, 'host overlay keyboard gate missing')
+  assert.match(readerSrc, /return typeof document !== 'undefined'[\s\S]{0,200}?document\.querySelector\('\[aria-modal="true"\], \[role="menu"\][\s\S]{0,200}?#root\[inert\]'\)/, 'host modal/menu gate must cover modals, menus and inert root')
+  assert.match(readerSrc, /if \(isHostOverlayOpen\(\)\) return/, 'keyboard handlers must yield to open host overlays')
+  assert.match(readerSrc, /if \(!scroller \|\| !isPaneVisible\(scroller\)\) \{[\s\S]{0,160}?return/, 'keyboard handlers must ignore hidden/collapsed panes')
+  assert.match(readerSrc, /const mountedReaderInstances = new Map\(\)/, 'active-reader fallback must track real visibility')
+  assert.match(readerSrc, /mountedReaderInstances\.set\(instanceId, \(\) => \{/, 'active-reader registry must expose live visibility')
+  assert.match(readerSrc, /window\.addEventListener\(['"]resize['"], trigger, \{ passive: true \}\)/, 'pane box must follow window resize')
+  assert.match(readerSrc, /const followGeometry = \(\) =>/, 'position-only host transitions need a short follow window')
+  assert.match(readerSrc, /followUntil = nowMs\(\) \+ 1500/, 'geometry follow window must be bounded')
+  for (const observer of ['resizeObserver', 'intersectionObserver', 'mutationObserver']) {
+    assert.match(readerSrc, new RegExp(observer + '\\.disconnect\\(\\)'), observer + ' must be cleaned up')
+  }
+  assert.match(readerSrc, /cancelAnimationFrame\(followRaf\)/, 'geometry follow rAF must be cleaned up')
+  return 'paneBox + theme tokens applied inline to reader/progress + every portal root; no shared html writes; resize + position + visibility tracking guarded'
+})
+
+check('multi-reader keyboard shortcuts and focus restore are scoped to the owning instance', () => {
+  assert.match(readerSrc, /const instanceId = useId\(\)/, 'Reader must own a stable instance id')
+  assert.match(readerSrc, /data-v2-instance=\{instanceId\}/, 'reader/progress roots must carry the instance id')
+  assert.match(readerSrc, /instanceId=\{instanceId\}/, 'portalled chrome must carry the instance id')
+  assert.match(readerSrc, /isActiveReaderInstance\(instanceId\)/, 'keyboard handlers must check the active instance')
+  assert.match(readerSrc, /owner\.getAttribute\(['"]data-v2-instance['"]\) !== instanceId/, 'keyboard handlers must ignore targets owned by another reader')
+  const focusStart = readerSrc.indexOf('const closePanelFromKeyboard')
+  const focusEnd = readerSrc.indexOf('const updateProgressNow', focusStart)
+  assert.ok(focusStart !== -1 && focusEnd > focusStart, 'closePanelFromKeyboard not found')
+  const focusBody = readerSrc.slice(focusStart, focusEnd)
+  assert.match(focusBody, /data-v2-instance/, 'Escape focus restore must find the button in the same instance')
+  assert.ok(!/document\.querySelector\(['"]\.v2-dock-btn/.test(readerSrc), 'focus restore must not use an unscoped document.querySelector')
+  assert.match(uiSrc, /data-v2-instance=\{instanceId\}/, 'ui.jsx chrome roots must carry the instance id')
+  return 'instance-tagged chrome; active-pane keyboard routing; Escape focus restore confined to the same dock'
+})
+
+check('selection quote hands reader text to the host composer via inputActions.insertQuote', () => {
+  assert.match(readerSrc, /const inputActions = props && props\.inputActions/, 'Reader must read the session-standard inputActions prop')
+  assert.match(readerSrc, /typeof inputActions\.insertQuote === 'function'/, 'quote support must be feature-detected')
+  assert.match(readerSrc, /function normalizeSelectionText/, 'selection text normalization missing')
+  assert.match(readerSrc, /function readReaderSelection/, 'live selection reader missing')
+  assert.match(readerSrc, /function extractSelectionText/, 'per-block selection extraction missing')
+  assert.match(readerSrc, /parts\.join\('\\n\\n'\)/, 'multi-block quotes must preserve paragraph breaks')
+  assert.match(readerSrc, /blocksEl\.contains\(range\.startContainer\)/, 'selection start must be inside this reader blocks')
+  assert.match(readerSrc, /blocksEl\.contains\(range\.endContainer\)/, 'selection end must be inside this reader blocks')
+  assert.match(readerSrc, /startEl\.closest\('button, \.v2-copy, \.v2-code-lang'\)/, 'selection starting on code/buttons must be ignored')
+  assert.match(readerSrc, /inputActions\.insertQuote\(found\.text\)/, 'quote must call the host insertQuote API')
+  assert.match(readerSrc, /showToast\(T\('quote\.failed'\)\)/, 'failed quote insertion must preserve selection and report failure')
+  assert.match(readerSrc, /selection\.removeAllRanges\(\)/, 'successful quote must clear the reader selection')
+  assert.match(readerSrc, /<QuoteAction[\s\S]{0,600}?anchor=\{quoteAction\.anchor\}/, 'Reader must render QuoteAction for the current selection')
+  const quoteBody = exportedFunctionBody(uiSrc, 'QuoteAction')
+  assert.ok(quoteBody, 'ui.jsx must export QuoteAction')
+  assert.match(quoteBody, /chromeStyle/, 'QuoteAction must consume the instance chrome scope')
+  assert.match(quoteBody, /data-v2-instance=\{instanceId\}/, 'QuoteAction must carry the instance id')
+  assert.match(quoteBody, /data-v2-quote-action/, 'QuoteAction hook attribute missing')
+  assert.match(quoteBody, /event\.preventDefault\(\); event\.stopPropagation\(\)/, 'QuoteAction pointerdown must preserve the selection')
+  assert.match(uiSrc, /function placeQuoteAction/, 'quote pill positioning helper missing')
+  assert.match(cssSource, /\.v2-quote-action\s*\{[^}]*z-index:\s*var\(--v2-z-quote\)/, 'quote pill z-index must use the host-safe token')
+  assert.ok(!/data-composer|execCommand\s*\(\s*['"]insertText/.test(readerSrc + uiSrc), 'quote insertion must not write or emulate input into composer DOM')
+  return 'live reader selection -> .v2-quote-action -> inputActions.insertQuote(text); draft/undo/formatting handled by host QuoteNode'
 })
 
 check('scroll path is passive scroll -> one rAF -> direct transform; no setState per frame', () => {
@@ -1603,7 +1728,7 @@ check('jumps honor prefers-reduced-motion and persist settings via localStorage'
   assert.match(readerSrc, /saveSettings\s*\(/)
   assert.match(readerSrc, /buildCssVars\s*\(/)
   assert.match(readerSrc, /data-v2-theme/)
-  return 'reduced motion -> behavior auto; settings round-trip + CSS vars on root/html'
+  return 'reduced motion -> behavior auto; settings round-trip + CSS vars scoped to reader and portal roots'
 })
 
 // ---------------------------------------------------------------------------

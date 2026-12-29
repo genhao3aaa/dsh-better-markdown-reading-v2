@@ -6,7 +6,7 @@ English | [中文](README.zh.md)
 
 v2 is not a theme layered on the host renderer. It turns Markdown into top-level blocks with `markdown-it`, renders only lightweight block shells, and defers KaTeX typesetting and highlight.js highlighting until a block approaches the viewport. The goal is simple: **open fast, scroll smoothly, read comfortably**. v1's annotations, Ask-Agent and typeset outline math are intentionally out of scope; v2's top toolbar keeps only outline, search, theme, settings and quick font-size controls.
 
-- Current version: **2.0.3** (DSH 0.3.x–0.4.x, verified on 0.4.0-rc.1; `engines.dsh` is `>=0.3.0-rc.1 <0.5.0-0`)
+- Current version: **2.0.5** (DSH 0.3.x–0.4.x, verified on 0.4.0-rc.1; `engines.dsh` is `>=0.3.0-rc.1 <0.5.0-0`)
 - License: MIT · zero runtime dependencies (all client dependencies are bundled into `lib/client.js`)
 - Architecture notes: [docs/DESIGN.md](docs/DESIGN.md) · implementation contract: [docs/SPEC.md](docs/SPEC.md)
 
@@ -16,6 +16,7 @@ v2 is not a theme layered on the host renderer. It turns Markdown into top-level
 - **A clean scroll path.** A passive `scroll` listener schedules one `requestAnimationFrame` that writes the progress fill's `transform` directly — **no React setState**. The active outline heading is updated sparsely by an `IntersectionObserver`. Toolbar, outline, search, settings, toast and progress bar are all `position: fixed` `document.body` portals, so there is no sticky layout over the article.
 - **Comfortable typography.** Warm **Paper** by default, plus Sepia, Light and Dark; sans / serif body fonts; font size 14–24 px, line height 1.5–2.2, content width 600–980 px. Every theme passes WCAG AA (≥ 4.5:1) contrast checks for body, muted, link, accent-button and code text.
 - **Outline, find and keyboard.** Clicking an outline entry jumps to and flashes the block. Search is literal, case-insensitive and per block, with Enter / Shift+Enter stepping; `Ctrl/⌘+F`, `/` and `Esc` cover the full keyboard flow.
+- **Quote selections into the chat.** Selecting text with the mouse in the article shows a compact “Quote text” pill beside the selection. Clicking it inserts the selection into the current session's composer through the host's native `inputActions.insertQuote` and QuoteNode — preserving the existing draft, undoing in one step and serializing as `> …` on send. The reader never rewrites the document or writes into the composer DOM.
 - **Streaming-friendly.** Updates are coalesced by a 160 ms trailing debounce (420 ms max wait); the previous blocks stay on screen while a reparse is pending, so there is no blank flicker. Unchanged text is never parsed again.
 - **Math and code on demand.** `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, Typora-style multi-line `$ … $` blocks and `\begin{equation}`/`align` environments, plus code blocks, are queued only once their block enters the 600 px overscan band; KaTeX / highlight.js hydration starts after user scrolling pauses for about 380 ms and runs in ≤5 ms slices (in-viewport blocks before the overscan buffer, at most one math/code-bearing block per slice), with a language label and one-click copy (including a legacy fallback). Unknown languages stay plain, bad formulas fall back to raw TeX, and hydration never throws into React render.
 - **Safe and quiet.** `html: false` (raw HTML is always escaped), external links get `target="_blank" rel="noreferrer noopener"`, images are lazy. No network requests, no telemetry, no reading or writing source files; only reading preferences are stored in `localStorage`.
@@ -49,12 +50,13 @@ node scripts/build.mjs --watch   # rebuild on source changes
 ### Reading, typography and themes
 
 - **Four reading themes**, all driven by CSS custom properties: **Paper** (`paper`, warm paper), **Sepia** (`sepia`), **Light** (`light`) and **Dark** (`dark`). The toolbar's theme button cycles through them in that order; the settings panel lets you pick directly.
-- **Top toolbar:** pinned to the reading pane's top edge (below the host tabs/path bar, via `--v2-pane-top`) rather than scrolling with the article. It shows the document title on the left and Outline / Search / Theme / Settings plus A− / A+ font-size controls on the right. It is a fixed portal, not a sticky element; it adapts to pane width (icons only below 600 px, title hidden below 430 px).
+- **Top toolbar:** pinned to the reading pane's top edge (below the host tabs/path bar, via `--v2-pane-top`) rather than scrolling with the article. It shows the document title on the left and Outline / Search / Theme / Settings plus A− / A+ font-size controls on the right. It is a fixed portal, not a sticky element; it adapts to pane width (icons only below 600 px, title hidden below 430 px). Each reader instance owns its own pane box and theme tokens, so splitting the right sidebar into two panes (or opening floating previews alongside each other) gives every pane its own toolbar, progress bar and panels instead of stacking them on one pane. Reader chrome uses the host-safe layer band (62–64): above rightbar content/floats but below `app-cast` (65), DockKit menus (70/71), the settings modal (1000) and host menus/toasts (1100). Collapsing the right sidebar hides all reader chrome; expanding it restores the aligned toolbar, progress bar and panels.
+- **Selection quote:** selecting text in the article (mouse or keyboard) shows an icon + “Quote text” pill near the selection. Clicking inserts a native quote through the host's public API; the pill only accepts non-empty selections whose endpoints are inside this pane's `.v2-blocks` and uses the visible plain text (line breaks and code indentation retained). The pill disappears on collapse, `Esc`, outside click, scroll or layout loss. If the composer cannot accept insertions, the selection and pill stay and a toast explains the failure.
 - **Tunable typography:** body font size 14–24 px, line height 1.5–2.2, content width 600–980 px in 20 px steps, sans / serif body font. **Reset to defaults** returns to 17 px / 1.8 / 760 / sans.
 - **Remembered:** settings live in the current browser profile's `localStorage` (key `dsh.bmr.v2.settings`) and follow you across documents and sessions. Missing storage, quota errors or corrupt JSON fall back to defaults safely (and a failed save is surfaced as a toast).
 - **Editorial hero:** the title comes from the document address (falling back to the first heading), followed by estimated words, reading minutes and heading count; a “Streaming…” badge appears while content is incomplete; the footer shows the end mark.
 - **Empty state:** empty or frontmatter-only documents show “No content” and no dock. UI copy is automatically zh (when `navigator.language` starts with `zh`) or en.
-- **Responsive:** content measure is `min(100%, var(--v2-content-width))`; comfortable at 1440×900 and in a ~600 px sidebar. Floating chrome anchors to the preview pane (`--v2-pane-left/width/right`), not blindly to the window.
+- **Responsive:** content measure is `min(100%, var(--v2-content-width))`; comfortable at 1440×900 and in a ~600 px sidebar. Floating chrome anchors to each reader's measured pane box (`--v2-pane-left/width/right`), never blindly to the window.
 - **Accessibility:** the progress bar has `role="progressbar"` and an `aria-valuenow` updated only when the integer percent changes; panels are `role="dialog"` with `aria-label`; toolbar buttons expose `aria-expanded` / `aria-pressed`; toast is `role="status"`; `prefers-reduced-motion` turns jumps instant and `:focus-visible` is styled.
 - **Markdown coverage:** GFM tables, strikethrough, read-only task-list checkboxes, h1–h6, paragraphs, blockquotes, ordered / unordered / nested lists, horizontal rules, inline code, images, links, bold / italic and linkify autolinks. YAML frontmatter is stripped and excluded from the body and stats. Raw HTML is always escaped and shown as text.
 
@@ -81,12 +83,12 @@ node scripts/build.mjs --watch   # rebuild on source changes
 - Search as you type: `findMatches(blocks, query)` scans each block's plain text **literally, case-insensitively, non-overlapping, left to right**; surrounding whitespace in the query is trimmed; an empty query returns nothing. Regex metacharacters (`.`, `+`, `(`, `$`…) are ordinary characters, and CJK works.
 - Code text and raw TeX are searchable; Markdown link destinations and HTML attributes are not. Matches never span blocks.
 - The panel counts every match; the result list renders at most the first 60 rows as a DOM guard, while Enter / next still steps through all matches. Typing a new query jumps to its first match.
-- `Esc` closes the panel and returns focus to the toolbar button; clicking outside also closes it.
+- `Esc` closes the panel and returns focus to the toolbar button; clicking outside also closes it. In a split view, shortcuts and `Esc` target only the focused (or most recently used) reading pane, and focus returns to that pane's toolbar button.
 
 ### Settings panel
 
 - Theme cards (4), font-size, line-height and content-width sliders, body-font segmented control and Reset to defaults.
-- Every change applies immediately (`buildCssVars` produces `--v2-*` variables for `.v2-reader` mirrored onto `<html>` for portals) and is written to `localStorage`; if writing fails, a toast says so rather than pretending success.
+- Every change applies immediately (`buildCssVars` produces `--v2-*` variables scoped inline to that instance's `.v2-reader` and each portal root, never shared via `<html>`) and is written to `localStorage`; if writing fails, a toast says so rather than pretending success. With a split view, changing the theme in one pane does not repaint the other pane.
 
 ## Keyboard and mouse
 
@@ -95,7 +97,8 @@ node scripts/build.mjs --watch   # rebuild on source changes
 | `Ctrl+F` / `⌘F` | Open and focus document search (from the reader, a panel or the toolbar; never from another host input) |
 | `/` | Open search when not typing in an input |
 | `Enter` / `Shift+Enter` (in the search input) | Next / previous match, scrolling to it and flashing the block |
-| `Esc` | Close the open panel; focus returns to the matching toolbar button. With no panel open, Escape is left to the host (e.g. closes the preview) |
+| `Esc` | Close the open panel in the current reading pane; focus returns to that pane's matching toolbar button. With no panel open, Escape is left to the host (e.g. closes the preview) |
+| Mouse selection in the article | Show the “Quote text” pill; clicking inserts the quote into the current chat composer, `Esc` or clicking elsewhere cancels |
 | Toolbar buttons: Outline / Search / Theme / Settings / A−, A+ | Toggle panels, cycle the theme, open settings or adjust font size |
 | Click an outline item | Jump to that block, flash it for about 1.2 s and close the outline; smooth scroll is reduced-motion aware |
 | Click a search result | Jump to and flash that block; the search panel stays open for further Enter stepping |
@@ -151,9 +154,9 @@ parseDocument(text) ──► blocks[{ id, index, type, html, text, level?, lang
 | [src/client/parser.js](src/client/parser.js) | `parseDocument` / `findMatches`: markdown-it, frontmatter strip, math/code placeholders, headings, plain-text projection, stats, search |
 | [src/client/hydrate.js](src/client/hydrate.js) | `hydrateBlock` / `isBlockHydrated`: KaTeX, highlight.js core languages, language label, Copy button, safe fallbacks |
 | [src/client/Reader.jsx](src/client/Reader.jsx) | Shell, parse scheduling, both IntersectionObservers, progress rAF, jump/flash, search + keyboard state, progress portal |
-| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock` (top toolbar), `OutlinePanel`, `SearchPanel`, `SettingsPanel`, `Toast` (all fixed portals) |
+| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock` (top toolbar), `OutlinePanel`, `SearchPanel`, `SettingsPanel`, `Toast`, `QuoteAction` (all fixed portals) |
 | [src/client/settings.js](src/client/settings.js) | Four themes, defaults, clamping, localStorage-safe persistence, `buildCssVars` |
-| [src/client/icons.jsx](src/client/icons.jsx) | Hand-drawn 24 px inline SVG icons; no icon dependency |
+| [src/client/icons.jsx](src/client/icons.jsx) | Hand-drawn 24 px inline SVG icons (including the quote icon); no icon dependency |
 | [src/client/vendor-css.js](src/client/vendor-css.js) | highlight.js token colours for hydrated code (theme-aware `--v2-syn-*` variables), injected on demand |
 | [src/client/styles.css](src/client/styles.css) | Article typography, themes, `content-visibility`, fixed chrome, responsive + reduced motion |
 | [src/client/index.jsx](src/client/index.jsx) | Registers the `md/markdown` document viewer and the `sidebar.right.tab.document` slot; exports `Reader` |
@@ -182,13 +185,14 @@ node scripts/check.mjs
 
 The Reader also exposes read-only `window.__V2_BENCH__` telemetry (hydration queue / slice timings, progress writes, scroll event counts) for the `bench/` harness and devtools; it is removed on unmount.
 
-Browser behaviour (real DSH Web, scroll rAF, layouts, interactions, screenshots, streaming, document switching) is verified by the isolated benchmark harness under `bench/`, not pretended inside `check.mjs`. The harness never touches the live 59723 session.
+Browser behaviour (real DSH Web, scroll rAF, layouts, interactions, screenshots, streaming, document switching) is verified by the isolated benchmark harness under `bench/`, not pretended inside `check.mjs`. The harness never touches the live 59723 session. For the multi-pane regression, `bench/scripts/verify-multipane.mjs` builds a fullscreen two-pane layout in the isolated DSH Web and checks both toolbars / progress bars / panels, theme and font-size isolation, reflow after closing a tab or leaving fullscreen, and Escape / focus restore / Ctrl+F instance routing; `--expect=bug` confirms it detects the old overlapping-toolbar defect. `bench/scripts/verify-layers-quote.mjs` additionally covers right-sidebar collapse/expand chrome hiding and alignment, host-settings overlay layering and keyboard yielding, real-mouse selection quoting through the native composer (draft preserved, one-step undo, paragraph breaks) and per-pane pill ownership in a split view.
 
 ## Data, privacy and known limits
 
 - **Local only:** no network requests, no third-party service, no telemetry; document text lives in page memory for parsing and display; reading settings are written only to the current profile's `localStorage` (`dsh.bmr.v2.settings`). The plugin never reads or modifies the source Markdown file.
 - **Raw HTML never executes:** `html: false` escapes angle brackets and ampersands; external links open in a new tab with `noopener`; images may point at document-provided URLs (the browser loads them, as in any Markdown reader).
 - **No v1 features:** annotations / highlights / selection-to-Agent / inline search highlighting / typeset outline math / current-section label / custom themes and fonts are not in v2; the top toolbar only keeps outline, search, theme, settings and quick font-size controls. Outline and search results jump to and flash a block; they do not highlight text ranges inside it.
+- **Selection quote scope:** quotes are visible plain text from the current reading pane (line breaks and code indentation retained; bold/italic/links/math markup are not reconstructed). Insertion still goes through the host's native QuoteNode, so composer preview, draft persistence, undo and sent `> …` formatting match native chat quotes. Selections outside the reader's article blocks, empty/whitespace selections, and clicks on code tools or toolbar UI are ignored.
 - **Search limits:** literal, per-block, non-overlapping; no regex and no cross-block phrases; link URLs are excluded; only the first 60 rows are rendered (all matches still count and step); no match-in-text highlighting.
 - **Performance limits:** cold open with full host boot is ~1.1 s (~0.8 s to reader), soft open ~0.5 s; 5 s of fast wheel scrolling causes 42–48 `content-visibility` layouts (above SPEC's ≤8 target) with no >50 ms frames, Long Tasks or LoAF; disabling CV was worse, so CV auto stays. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - **Lazy rendering limits:** math and code are placeholders until their block enters the 600 px overscan band. Hydration pauses during user scroll input and catches up in ≤5 ms slices (at most one math/code-bearing block per slice) about 380 ms after it stops, so very fast scrolling can keep placeholders on screen until you pause. Without `IntersectionObserver` nothing hydrates (DSH Web is Chromium-based and has it). `content-visibility` heights are per-block estimates until first measurement (derived from font size, line height, column width and content volume — usually close, but still estimates); jumping into unmeasured territory can let the scrollbar or progress settle slightly. Outline/search jumps re-check and correct once after settling.

@@ -3,6 +3,8 @@
 Final build: **D:\dsh_reading_v2\lib\client.js**, 1,149,060 bytes, SHA-256 **6FBFDF4648929D633685D1ABE54298AFB931729C18CABFF99855817D48844F2F**, mtime 2026-12-24 22:49:18 (frozen; source + final CSS).
 Benchmarked/verified: 2026-12-24 22:51–23:09 Asia/Shanghai. Harness/evidence: **D:\dsh_reading_v2\bench\** (see bench/README.md). Raw results: **bench/out/final-6FBFDF46/** and **bench/out/verify-final/**.
 
+> Version note: this report's measurements were taken on the frozen 2.0.2 build (6FBFDF46) described above. Since 2.0.4, theme tokens and pane geometry are scoped inline to each reader's own root and portal roots instead of being written to `<html>`; the historical “root + html vars” observation below describes that 2.0.2 run only. 2.0.5 adds host-safe chrome layering (z-index band 62–64, below DSH overlays), collapse/expand visibility tracking, keyboard yielding to host modals/menus, and native selection quoting through `inputActions.insertQuote`. Current behavioural evidence: `bench/out/multipane-204/` (2.0.5 two-pane geometry/theme/keyboard re-run, 118/118), `bench/out/layers-quote-fixed/` (layers, sidebar collapse, selection quote, 60/60), `bench/out/verify-205/` (single-pane regression, 59/59) and `bench/out/bench-205-quick/` (1-rep performance smoke, 0 errors); scripts are `bench/scripts/verify-multipane.mjs`, `verify-layers-quote.mjs`, `verify-v2.mjs` and `bench-v2.mjs`. The older `bench/out/multipane-fixed/` and `bench/out/verify-204/` remain the 2.0.4 re-run evidence.
+
 ## 1. TL;DR
 
 - **Real DSH Web UI**, isolated profile (DSH Web :59650 with bench/home cloned from the archived perf template + plugin junction to D:\dsh_reading_v2; headless Edge 159 :9350, 1440×900 DPR 1). Live DSH desktop on :59723 was never touched.

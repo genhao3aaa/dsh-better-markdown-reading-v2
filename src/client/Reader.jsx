@@ -18,15 +18,19 @@
  *    batch. No React state updates per scroll frame.
  *  - Dock, outline/search/settings panels, toast and progress bar are portalled
  *    to document.body as position:fixed siblings of the host app.
+ *  - Each mounted reader owns its pane geometry and theme tokens. The host can
+ *    split the right sidebar into several panes (or float previews), so those
+ *    values are scoped inline to this reader's own chrome instead of being
+ *    written to shared <html> custom properties.
  */
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { parseDocument, findMatches } from './parser.js'
 import { hydrateBlock, isBlockHydrated, refreshMathFit } from './hydrate.js'
 import {
   DEFAULT_SETTINGS, buildCssVars, getTheme, loadSettings, nextTheme, normalizeSettings, saveSettings,
 } from './settings.js'
-import { FloatingDock, OutlinePanel, SearchPanel, SettingsPanel, Toast } from './ui.jsx'
+import { FloatingDock, OutlinePanel, SearchPanel, SettingsPanel, Toast, QuoteAction } from './ui.jsx'
 
 const STREAM_DEBOUNCE_MS = 160
 const STREAM_MAX_WAIT_MS = 420
@@ -46,8 +50,33 @@ const HYDRATE_BUDGET_MS = 5
 const EMPTY_BLOCKS = Object.freeze([])
 const EMPTY_HEADINGS = Object.freeze([])
 const EMPTY_MATCHES = Object.freeze([])
+const EMPTY_OBJECT = Object.freeze({})
 const ZERO_STATS = Object.freeze({ words: 0, cjk: 0, units: 0, minutes: 0 })
+const ZERO_PANE_BOX = Object.freeze({ left: 0, top: 0, width: 0, right: 0 })
 const JUMP_CANCEL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' '])
+
+/* Keyboard focus routing across simultaneously mounted readers (split panes or
+   floating previews). Each Reader gets a stable instance id; the last one that
+   received a pointer/focus interaction (or opened a panel) owns global reader
+   shortcuts. Single-reader behaviour is unchanged because it is the only entry. */
+let activeReaderInstance = null
+/* id -> () => whether that instance's pane is currently visible on screen */
+const mountedReaderInstances = new Map()
+
+function markReaderInstanceActive(id) {
+  if (id) activeReaderInstance = id
+}
+
+function isActiveReaderInstance(id) {
+  if (activeReaderInstance && mountedReaderInstances.has(activeReaderInstance)) {
+    const activeVisible = mountedReaderInstances.get(activeReaderInstance)
+    if (typeof activeVisible === 'function' && activeVisible()) return activeReaderInstance === id
+  }
+  for (const [mountedId, isVisible] of mountedReaderInstances) {
+    if (typeof isVisible === 'function' && isVisible()) return mountedId === id
+  }
+  return false
+}
 
 /* ───────────────────────────── i18n ───────────────────────────── */
 
@@ -101,6 +130,9 @@ const MESSAGES = {
     'stats.units': '约 {units} 字',
     'stats.minutes': '约 {minutes} 分钟',
     'stats.headings': '{count} 个标题',
+    'quote.action': '引用文本',
+    'quote.tooltip': '引用到对话框',
+    'quote.failed': '当前无法插入引用，请确认对话框可编辑',
   },
   en: {
     'dock.label': 'Reading tools',
@@ -151,6 +183,9 @@ const MESSAGES = {
     'stats.units': '{units} words',
     'stats.minutes': '{minutes} min read',
     'stats.headings': '{count} headings',
+    'quote.action': 'Quote text',
+    'quote.tooltip': 'Quote in chat',
+    'quote.failed': 'Could not insert the quote. Make sure the chat input is editable.',
   },
 }
 
@@ -258,6 +293,135 @@ function resolveTitle(address, headings) {
 function getScroller(root) {
   if (!root) return null
   return root.closest('[data-textpreview-body]') ?? root
+}
+
+/** True only while the host actually shows this pane on screen. */
+function isPaneVisible(scroller, knownRect) {
+  try {
+    if (!scroller || typeof scroller.getBoundingClientRect !== 'function') return false
+    const rect = knownRect || scroller.getBoundingClientRect()
+    if (!(rect.width > 0 && rect.height > 0)) return false
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0
+    if (!(rect.right > 0 && rect.bottom > 0 && rect.left < viewportWidth && rect.top < viewportHeight)) return false
+    if (typeof scroller.closest === 'function' && scroller.closest('[inert], [aria-hidden="true"]')) return false
+    const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(scroller) : null
+    return !(style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse'))
+  } catch (error) {
+    return false
+  }
+}
+
+/** Host menus/modals own the keyboard while they are open (including Escape). */
+function isHostOverlayOpen() {
+  try {
+    return typeof document !== 'undefined'
+      && typeof document.querySelector === 'function'
+      && Boolean(document.querySelector('[aria-modal="true"], [role="menu"], [data-menu-popup], [data-shortcut-modal], #root[inert]'))
+  } catch (error) {
+    return false
+  }
+}
+
+/** Plain-text quote body from a rendered selection: keep line structure and indentation. */
+function normalizeSelectionText(raw) {
+  const text = String(raw == null ? '' : raw)
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/(?:\n[ \t]*)+$/, '')
+  return /\S/.test(text) ? text : ''
+}
+
+function rectBox(rect) {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
+}
+
+/**
+ * Browser Range#toString may glue selected top-level blocks together without a
+ * separator on mouse drags. Read each touched block separately and re-join
+ * them with a blank line, matching how Markdown paragraphs are quoted in chat.
+ */
+function extractSelectionText(range, blocksEl, startEl, endEl) {
+  try {
+    const startBlock = startEl.closest('.v2-block')
+    const endBlock = endEl.closest('.v2-block')
+    if (!startBlock || !endBlock) return ''
+    const blocks = []
+    for (const el of blocksEl.children) {
+      if (el.nodeType === 1 && el.classList && el.classList.contains('v2-block')) blocks.push(el)
+    }
+    let startIndex = blocks.indexOf(startBlock)
+    let endIndex = blocks.indexOf(endBlock)
+    if (startIndex < 0 || endIndex < 0) return ''
+    if (startIndex > endIndex) {
+      const swap = startIndex
+      startIndex = endIndex
+      endIndex = swap
+    }
+    const parts = []
+    for (let index = startIndex; index <= endIndex; index += 1) {
+      const block = blocks[index]
+      const partRange = document.createRange()
+      if (index === startIndex) partRange.setStart(range.startContainer, range.startOffset)
+      else partRange.setStartBefore(block)
+      if (index === endIndex) partRange.setEnd(range.endContainer, range.endOffset)
+      else partRange.setEndAfter(block)
+      const cleaned = normalizeSelectionText(partRange.toString())
+      if (cleaned) parts.push(cleaned)
+    }
+    return parts.join('\n\n')
+  } catch (error) {
+    return ''
+  }
+}
+
+/**
+ * Read the live DOM selection only when both ends live inside this reader's
+ * article blocks. Returns the visible text plus endpoint geometry for the pill.
+ */
+function readReaderSelection(blocksEl) {
+  try {
+    if (!blocksEl || typeof window === 'undefined' || typeof document === 'undefined') return null
+    if (typeof window.getSelection !== 'function') return null
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount !== 1 || sel.isCollapsed) return null
+    const range = sel.getRangeAt(0)
+    if (!range || range.collapsed) return null
+    if (!blocksEl.contains(range.startContainer) || !blocksEl.contains(range.endContainer)) return null
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement
+    const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement
+    if (!startEl || !endEl) return null
+    if (startEl.closest('button, .v2-copy, .v2-code-lang') || endEl.closest('button, .v2-copy, .v2-code-lang')) return null
+    const text = normalizeSelectionText(extractSelectionText(range, blocksEl, startEl, endEl))
+    if (!text) return null
+    const rects = [...range.getClientRects()].filter(rect => rect.width > 1 && rect.height > 1)
+    const fallback = range.getBoundingClientRect()
+    const first = rects.length ? rects[0] : fallback
+    const last = rects.length ? rects[rects.length - 1] : fallback
+    if (!first || !last || !(first.width > 0) || !(last.width > 0)) return null
+    let backward = sel.direction === 'backward'
+    if (sel.direction !== 'forward' && sel.direction !== 'backward') {
+      try {
+        const anchor = document.createRange()
+        anchor.setStart(sel.anchorNode, sel.anchorOffset)
+        anchor.collapse(true)
+        backward = anchor.compareBoundaryPoints(window.Range.START_TO_START, range) > 0
+      } catch (error) {
+        backward = false
+      }
+    }
+    return {
+      text,
+      direction: backward ? 'backward' : 'forward',
+      firstRect: rectBox(first),
+      lastRect: rectBox(last),
+    }
+  } catch (error) {
+    return null
+  }
 }
 
 function prefersReducedMotion() {
@@ -416,11 +580,14 @@ const BlockList = React.memo(function BlockList({ blocks, docKey, hostRef, metri
 /* ───────────────────────────── reader ───────────────────────────── */
 
 export function Reader(props) {
+  const instanceId = useId()
   const content = props ? props.content : undefined
   const text = content && content.kind === 'text' && typeof content.text === 'string' ? content.text : ''
   const streaming = Boolean(content && content.kind === 'text' && !content.eof)
   const resourceAddress = props && typeof props.resourceAddress === 'string' ? props.resourceAddress : ''
   const docKey = resourceAddress
+  const inputActions = props && props.inputActions ? props.inputActions : null
+  const canQuote = Boolean(inputActions && typeof inputActions.insertQuote === 'function')
 
   /* settings */
   const [settings, setSettings] = useState(loadSettings)
@@ -452,8 +619,12 @@ export function Reader(props) {
   searchIndexRef.current = searchIndex
   const [focusSignal, setFocusSignal] = useState(0)
   const [toast, setToast] = useState(null)
+  const [quoteAction, setQuoteAction] = useState(null)
+  const quoteActionRef = useRef(null)
+  quoteActionRef.current = quoteAction
   const toastSeqRef = useRef(0)
-  const [paneWidth, setPaneWidth] = useState(0)
+  const [paneBox, setPaneBox] = useState(ZERO_PANE_BOX)
+  const paneWidth = paneBox.width
   const telemetryRef = useRef(null)
   if (!telemetryRef.current) telemetryRef.current = createTelemetry()
   const telemetry = telemetryRef.current
@@ -502,6 +673,20 @@ export function Reader(props) {
   }, [headings])
   const headingByBlockRef = useRef(headingByBlock)
   headingByBlockRef.current = headingByBlock
+  // Every portal root receives the exact values for THIS reader: the palette
+  // and typography from its own settings plus the measured box of its pane.
+  // Nothing is published on <html>, so two split/floating readers can never
+  // overwrite each other's toolbar, panel or progress position.
+  const paneVars = useMemo(() => {
+    if (!(paneBox.width > 0)) return EMPTY_OBJECT
+    return {
+      '--v2-pane-left': paneBox.left + 'px',
+      '--v2-pane-top': paneBox.top + 'px',
+      '--v2-pane-width': paneBox.width + 'px',
+      '--v2-pane-right': paneBox.right + 'px',
+    }
+  }, [paneBox])
+  const scopeStyle = useMemo(() => ({ ...cssVars, ...paneVars }), [cssVars, paneVars])
   const matches = useMemo(
     () => (query.trim() && blocks.length > 0 ? safeFindMatches(blocks, query) : EMPTY_MATCHES),
     [blocks, query],
@@ -693,31 +878,72 @@ export function Reader(props) {
 
   /* ── panel controls ── */
   const closePanel = useCallback(() => { setPanel(null) }, [])
-  const toggleOutline = useCallback(() => { setPanel(previous => (previous === 'outline' ? null : 'outline')) }, [])
-  const toggleSettings = useCallback(() => { setPanel(previous => (previous === 'settings' ? null : 'settings')) }, [])
+  const toggleOutline = useCallback(() => {
+    markReaderInstanceActive(instanceId)
+    setPanel(previous => (previous === 'outline' ? null : 'outline'))
+  }, [instanceId])
+  const toggleSettings = useCallback(() => {
+    markReaderInstanceActive(instanceId)
+    setPanel(previous => (previous === 'settings' ? null : 'settings'))
+  }, [instanceId])
   const openSearch = useCallback(() => {
+    markReaderInstanceActive(instanceId)
     setPanel('search')
     setFocusSignal(count => count + 1)
-  }, [])
+  }, [instanceId])
   const toggleSearch = useCallback(() => {
+    markReaderInstanceActive(instanceId)
     if (panelRef.current === 'search') {
       setPanel(null)
       return
     }
     setPanel('search')
     setFocusSignal(count => count + 1)
-  }, [])
+  }, [instanceId])
   const closePanelFromKeyboard = useCallback(() => {
     const current = panelRef.current
     if (!current) return
     setPanel(null)
     window.requestAnimationFrame(() => {
-      const button = document.querySelector('.v2-dock-btn[data-v2-action="' + current + '"]')
+      const button = [...document.querySelectorAll('.v2-dock-btn[data-v2-action="' + current + '"]')]
+        .find(el => {
+          const owner = el.closest('[data-v2-instance]')
+          return Boolean(owner && owner.getAttribute('data-v2-instance') === instanceId)
+        })
       if (button && typeof button.focus === 'function') {
         try { button.focus({ preventScroll: true }) } catch (error) { /* ignore */ }
       }
     })
+  }, [instanceId])
+  const dismissQuoteAction = useCallback(() => {
+    setQuoteAction(previous => (previous ? null : previous))
   }, [])
+  const handleQuoteAction = useCallback(() => {
+    const found = readReaderSelection(blocksRef.current)
+    if (!found) {
+      dismissQuoteAction()
+      return
+    }
+    if (!inputActions || typeof inputActions.insertQuote !== 'function') {
+      dismissQuoteAction()
+      return
+    }
+    let inserted = false
+    try {
+      inserted = Boolean(inputActions.insertQuote(found.text))
+    } catch (error) {
+      inserted = false
+    }
+    if (!inserted) {
+      showToast(T('quote.failed'))
+      return
+    }
+    try {
+      const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null
+      if (selection && typeof selection.removeAllRanges === 'function') selection.removeAllRanges()
+    } catch (error) { /* ignore */ }
+    dismissQuoteAction()
+  }, [dismissQuoteAction, inputActions, showToast])
 
   /* ── progress: rAF -> direct style write, never React state ── */
   const updateProgressNow = useCallback(() => {
@@ -856,55 +1082,131 @@ export function Reader(props) {
     return () => window.clearTimeout(timer)
   }, [text, streaming, docKey])
 
-  /* 2. mirror theme/size variables onto <html> so portalled chrome inherits them. */
-  useLayoutEffect(() => {
-    if (typeof document === 'undefined' || !document.documentElement) return undefined
-    const style = document.documentElement.style
-    const keys = Object.keys(cssVars)
-    for (const key of keys) style.setProperty(key, cssVars[key])
-    return () => {
-      for (const key of keys) style.removeProperty(key)
-    }
-  }, [cssVars])
-
-  /* 2b. publish the reader pane's viewport box so portalled chrome (progress
-        bar, floating dock) anchors to the document pane, not the whole app. */
+  /* 2. measure this reader's own pane box. Portalled chrome gets the
+        coordinates inline from scopeStyle, so split/floating readers each
+        anchor to their own pane; no shared documentElement variables.
+        Size changes come from ResizeObserver/resize; position or visibility
+        changes without a resize (host sidebar collapse/expand, pane moves)
+        are caught by IntersectionObserver + ancestor attribute mutations. */
   useLayoutEffect(() => {
     const root = rootRef.current
-    if (!root || typeof document === 'undefined' || !document.documentElement) return undefined
+    if (!root || typeof window === 'undefined') return undefined
     const scroller = getScroller(root)
     if (!scroller) return undefined
-    const docStyle = document.documentElement.style
+    let followRaf = 0
+    let followUntil = 0
+    let followStable = 0
+    let lastVisible = true
+    let lastSignature = ''
     const apply = () => {
       try {
         const rect = scroller.getBoundingClientRect()
-        const viewport = window.innerWidth || document.documentElement.clientWidth || 0
-        docStyle.setProperty('--v2-pane-left', Math.max(0, Math.round(rect.left)) + 'px')
-        docStyle.setProperty('--v2-pane-top', Math.max(0, Math.round(rect.top)) + 'px')
-        docStyle.setProperty('--v2-pane-width', Math.max(0, Math.round(rect.width)) + 'px')
-        docStyle.setProperty('--v2-pane-right', Math.max(0, Math.round(viewport - rect.right)) + 'px')
-        const width = Math.round(rect.width)
-        setPaneWidth(previous => (Math.abs(previous - width) > 1 ? width : previous))
+        const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0
+        const visible = isPaneVisible(scroller, rect)
+        const left = visible ? Math.max(0, Math.round(rect.left)) : 0
+        const rightEdge = visible ? Math.round(rect.right) : 0
+        const next = visible
+          ? {
+              left,
+              top: Math.max(0, Math.round(rect.top)),
+              width: Math.max(0, rightEdge - left),
+              right: Math.max(0, Math.round(viewportWidth - rightEdge)),
+            }
+          : ZERO_PANE_BOX
+        const signature = [next.left, next.top, next.width, next.right, visible ? 1 : 0].join('|')
+        const changed = signature !== lastSignature
+        const wasVisible = lastVisible
+        lastSignature = signature
+        lastVisible = visible
+        // Re-entering the screen makes this pane the active reader again; a
+        // collapsed/hidden pane must not keep owning global reader shortcuts.
+        if (visible && !wasVisible) activeReaderInstance = instanceId
+        // A collapsed/hidden pane must not keep owning global reader shortcuts;
+        // leave focus routing to a visible reader (or the host).
+        if (!visible && activeReaderInstance === instanceId) activeReaderInstance = null
+        setPaneBox(previous => (
+          previous.left === next.left
+          && previous.top === next.top
+          && previous.width === next.width
+          && previous.right === next.right
+            ? previous
+            : next
+        ))
+        return changed
       } catch (error) { /* ignore */ }
+      return false
+    }
+    /* A host transition can move a pane without changing its size and without
+       firing another intersection threshold, so briefly follow the measurement
+       on rAF until the box has been stable for a few frames. It only runs after
+       a real trigger (never during scrolling), then stops. */
+    const followGeometry = () => {
+      followUntil = nowMs() + 1500
+      followStable = 0
+      if (followRaf) return
+      const step = () => {
+        followRaf = 0
+        const changed = apply()
+        if (changed) followStable = 0
+        else followStable += 1
+        if (nowMs() < followUntil && followStable < 6) {
+          try { followRaf = window.requestAnimationFrame(step) } catch (error) { followRaf = 0 }
+        }
+      }
+      try {
+        followRaf = window.requestAnimationFrame(step)
+      } catch (error) {
+        followRaf = 0
+      }
+    }
+    const trigger = () => {
+      const beforeVisible = lastVisible
+      const beforeSignature = lastSignature
+      apply()
+      if (!beforeVisible || !lastVisible || lastSignature !== beforeSignature) followGeometry()
     }
     apply()
-    let observer = null
+    let resizeObserver = null
     if (typeof ResizeObserver === 'function') {
       try {
-        observer = new ResizeObserver(apply)
-        observer.observe(scroller)
-      } catch (error) { observer = null }
+        resizeObserver = new ResizeObserver(trigger)
+        resizeObserver.observe(scroller)
+      } catch (error) { resizeObserver = null }
     }
-    window.addEventListener('resize', apply, { passive: true })
+    let intersectionObserver = null
+    if (typeof IntersectionObserver === 'function') {
+      try {
+        intersectionObserver = new IntersectionObserver(trigger, { root: null, threshold: 0 })
+        intersectionObserver.observe(scroller)
+      } catch (error) { intersectionObserver = null }
+    }
+    let mutationObserver = null
+    if (typeof MutationObserver === 'function') {
+      try {
+        mutationObserver = new MutationObserver(trigger)
+        let node = scroller
+        while (node && node.nodeType === 1) {
+          mutationObserver.observe(node, {
+            attributes: true,
+            attributeFilter: ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'data-sidebar-right-open', 'data-sidebar-right-panel', 'data-dockkit-pane-active', 'data-dockkit-float-active', 'data-rightbar-fullscreen'],
+          })
+          if (node === document.documentElement) break
+          node = node.parentElement
+        }
+      } catch (error) { mutationObserver = null }
+    }
+    window.addEventListener('resize', trigger, { passive: true })
     return () => {
-      window.removeEventListener('resize', apply)
-      if (observer) observer.disconnect()
-      docStyle.removeProperty('--v2-pane-left')
-      docStyle.removeProperty('--v2-pane-top')
-      docStyle.removeProperty('--v2-pane-width')
-      docStyle.removeProperty('--v2-pane-right')
+      window.removeEventListener('resize', trigger)
+      if (resizeObserver) resizeObserver.disconnect()
+      if (intersectionObserver) intersectionObserver.disconnect()
+      if (mutationObserver) mutationObserver.disconnect()
+      if (followRaf) {
+        try { window.cancelAnimationFrame(followRaf) } catch (error) { /* ignore */ }
+        followRaf = 0
+      }
     }
-  }, [docKey])
+  }, [docKey, instanceId])
 
   /* 2b-3. inline math scrollbars are opt-in: after a pane/font/width change,
         re-check whether any rendered formula truly exceeds its line width. */
@@ -958,6 +1260,7 @@ export function Reader(props) {
     setSearchIndex(0)
     setActiveId(null)
     setPanel(null)
+    setQuoteAction(null)
     window.clearTimeout(flashTimerRef.current)
     flashTimerRef.current = 0
     const previousFlash = flashElRef.current
@@ -1167,7 +1470,139 @@ export function Reader(props) {
     if (!hasBlocks && panelRef.current !== null) setPanel(null)
   }, [hasBlocks])
 
-  /* 11. keyboard: Ctrl/Cmd+F or / opens search, Escape closes the open panel. */
+  /* 10b. track which reader is active: clicks or focus anywhere in this pane's
+         reader/chrome make it the owner of global reader shortcuts. */
+  useLayoutEffect(() => {
+    mountedReaderInstances.set(instanceId, () => {
+      const currentRoot = rootRef.current
+      if (!currentRoot || !currentRoot.isConnected) return false
+      const scroller = getScroller(currentRoot)
+      return Boolean(scroller && isPaneVisible(scroller))
+    })
+    if (!activeReaderInstance) activeReaderInstance = instanceId
+    const belongs = target => {
+      if (!target || typeof target !== 'object' || target.nodeType !== 1) return false
+      const root = rootRef.current
+      if (!root) return false
+      if (typeof root.contains === 'function' && root.contains(target)) return true
+      const scroller = getScroller(root)
+      if (scroller && typeof scroller.contains === 'function' && scroller.contains(target)) return true
+      const owner = typeof target.closest === 'function' ? target.closest('[data-v2-instance]') : null
+      return Boolean(owner && owner.getAttribute('data-v2-instance') === instanceId)
+    }
+    const activate = event => {
+      if (belongs(event.target)) markReaderInstanceActive(instanceId)
+    }
+    document.addEventListener('pointerdown', activate, true)
+    document.addEventListener('focusin', activate, true)
+    return () => {
+      document.removeEventListener('pointerdown', activate, true)
+      document.removeEventListener('focusin', activate, true)
+      mountedReaderInstances.delete(instanceId)
+      if (activeReaderInstance === instanceId) activeReaderInstance = null
+    }
+  }, [instanceId])
+
+  /* 10c. reader text selection -> native-style quote action. The live
+         selection is re-read on click, so a streaming reparse or focus change
+         can never quote stale text. */
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
+    if (!canQuote || !hasBlocks) {
+      setQuoteAction(previous => (previous ? null : previous))
+      return undefined
+    }
+    const root = rootRef.current
+    if (!root || !blocksRef.current) return undefined
+    const scroller = getScroller(root)
+    const clear = () => setQuoteAction(previous => (previous ? null : previous))
+    let raf = 0
+    let pointerSelecting = false
+    const refresh = () => {
+      const currentScroller = getScroller(rootRef.current) || scroller
+      if (!currentScroller || !isPaneVisible(currentScroller)) { clear(); return }
+      const found = readReaderSelection(blocksRef.current)
+      if (!found) { clear(); return }
+      const paneRect = currentScroller.getBoundingClientRect()
+      const key = [
+        found.direction,
+        Math.round(found.firstRect.left), Math.round(found.firstRect.top),
+        Math.round(found.lastRect.left), Math.round(found.lastRect.top),
+        Math.round(paneRect.left), Math.round(paneRect.top),
+        Math.round(paneRect.width), Math.round(paneRect.height),
+      ].join('|')
+      setQuoteAction(previous => {
+        if (previous && previous.key === key) return previous
+        return {
+          key,
+          anchor: {
+            direction: found.direction,
+            firstRect: found.firstRect,
+            lastRect: found.lastRect,
+            pane: { left: paneRect.left, top: paneRect.top, right: paneRect.right, bottom: paneRect.bottom },
+          },
+        }
+      })
+    }
+    const schedule = () => {
+      if (raf) return
+      try {
+        raf = window.requestAnimationFrame(() => { raf = 0; refresh() })
+      } catch (error) {
+        raf = 0
+        refresh()
+      }
+    }
+    const onPointerDown = event => {
+      const target = event.target
+      if (target && typeof target.closest === 'function' && target.closest('.v2-quote-action')) return
+      const inBlocks = Boolean(target && blocksRef.current && blocksRef.current.contains(target))
+      pointerSelecting = Boolean(inBlocks && (event.button === 0 || event.button === undefined))
+      if (!inBlocks) clear()
+    }
+    const onPointerUp = () => {
+      if (!pointerSelecting) return
+      pointerSelecting = false
+      schedule()
+    }
+    const onPointerCancel = () => { pointerSelecting = false }
+    const onSelectionChange = () => { if (!pointerSelecting) schedule() }
+    const onKeyUp = event => {
+      if (event.key === 'Escape') { clear(); return }
+      schedule()
+    }
+    const onScroll = () => { clear() }
+    const onResize = () => { clear() }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('pointerup', onPointerUp, true)
+    document.addEventListener('pointercancel', onPointerCancel, true)
+    document.addEventListener('selectionchange', onSelectionChange)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('resize', onResize, { passive: true })
+    if (scroller) scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('pointerup', onPointerUp, true)
+      document.removeEventListener('pointercancel', onPointerCancel, true)
+      document.removeEventListener('selectionchange', onSelectionChange)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('resize', onResize)
+      if (scroller) scroller.removeEventListener('scroll', onScroll)
+      if (raf) {
+        try { window.cancelAnimationFrame(raf) } catch (error) { /* ignore */ }
+        raf = 0
+      }
+    }
+  }, [canQuote, hasBlocks, docKey])
+
+  /* 10d. never keep a stale quote pill once the pane is hidden or the doc empties. */
+  useEffect(() => {
+    if (!hasBlocks || !(paneBox.width > 0)) setQuoteAction(previous => (previous ? null : previous))
+  }, [hasBlocks, paneBox.width])
+
+  /* 11. keyboard: Ctrl/Cmd+F or / opens search, Escape closes the open panel.
+         Only the reader that owns the event target (or is the active pane)
+         responds, so split panes never close/open each other's panels. */
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
     const onKeyDown = event => {
@@ -1175,21 +1610,43 @@ export function Reader(props) {
       const key = event.key
       const root = rootRef.current
       if (!root || !root.isConnected) return
+      // A host modal/menu owns the keyboard while open; never steal Escape,
+      // Ctrl/Cmd+F or "/" from settings, plugin dialogs or host menus.
+      if (isHostOverlayOpen()) return
+      const scroller = getScroller(root)
+      if (!scroller || !isPaneVisible(scroller)) {
+        if (activeReaderInstance === instanceId) activeReaderInstance = null
+        return
+      }
+      const target = event.target
+      const node = target && typeof target === 'object' && target.nodeType === 1 ? target : null
+      const owner = node && typeof node.closest === 'function' ? node.closest('[data-v2-instance]') : null
+      // A different reader instance owns the target (its pane root, dock or panel).
+      if (owner && owner !== root && owner.getAttribute('data-v2-instance') !== instanceId) return
+      const ownsTarget = Boolean(node && (
+        (typeof root.contains === 'function' && root.contains(node))
+        || (scroller && typeof scroller.contains === 'function' && scroller.contains(node))
+        || (owner && owner.getAttribute('data-v2-instance') === instanceId)
+      ))
+      if (!ownsTarget && !isActiveReaderInstance(instanceId)) return
       if (key === 'Escape') {
         if (panelRef.current) {
           event.preventDefault()
           event.stopPropagation()
           closePanelFromKeyboard()
+          return
+        }
+        if (quoteActionRef.current) {
+          event.preventDefault()
+          event.stopPropagation()
+          dismissQuoteAction()
         }
         return
       }
       if (JUMP_CANCEL_KEYS.has(key) && typeof cancelJumpRef.current === 'function') cancelJumpRef.current()
-      if (root.getClientRects().length === 0) return
-      const target = event.target
-      const node = target && typeof target === 'object' && target.nodeType === 1 ? target : null
       const typing = isTypingTarget(node)
       const insideReader = Boolean(node && typeof root.contains === 'function' && root.contains(node))
-      const insideChrome = Boolean(node && typeof node.closest === 'function' && node.closest('.v2-panel, .v2-dock, .v2-toast'))
+      const insideChrome = Boolean(ownsTarget && !insideReader)
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (key === 'f' || key === 'F')) {
         // Do not steal the shortcut while the user is typing in host chrome (chat, terminal, ...).
         if (typing && !insideReader && !insideChrome) return
@@ -1207,7 +1664,7 @@ export function Reader(props) {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [openSearch, closePanelFromKeyboard])
+  }, [openSearch, closePanelFromKeyboard, dismissQuoteAction, instanceId])
 
   /* 12. outside click closes the open panel (dock/panel/toast clicks are not "outside"). */
   useEffect(() => {
@@ -1246,9 +1703,10 @@ export function Reader(props) {
   /* ───────────────────────────── render ───────────────────────────── */
 
   const empty = !hasBlocks
+  const chromeReady = paneBox.width > 0
   let chrome = null
   if (typeof document !== 'undefined' && document.body) {
-    const progressNode = hasBlocks ? createPortal(
+    const progressNode = hasBlocks && chromeReady ? createPortal(
       <div
         className="v2-progress"
         ref={progressRef}
@@ -1258,7 +1716,9 @@ export function Reader(props) {
         aria-valuemax={100}
         aria-valuenow={0}
         data-v2-progress=""
+        data-v2-instance={instanceId}
         data-v2-theme={theme}
+        style={scopeStyle}
       >
         <div className="v2-progress-fill" ref={progressFillRef} style={{ transform: 'scaleX(0)' }} />
       </div>,
@@ -1267,7 +1727,7 @@ export function Reader(props) {
     chrome = (
       <>
         {progressNode}
-        {hasBlocks ? (
+        {hasBlocks && chromeReady ? (
           <FloatingDock
             onOutline={toggleOutline}
             onSearch={toggleSearch}
@@ -1281,9 +1741,11 @@ export function Reader(props) {
             theme={theme}
             t={T}
             panel={panel}
+            instanceId={instanceId}
+            chromeStyle={scopeStyle}
           />
         ) : null}
-        {hasBlocks && panel === 'outline' ? (
+        {hasBlocks && chromeReady && panel === 'outline' ? (
           <OutlinePanel
             headings={headings}
             activeId={activeId}
@@ -1291,9 +1753,11 @@ export function Reader(props) {
             onClose={closePanel}
             t={T}
             theme={theme}
+            instanceId={instanceId}
+            chromeStyle={scopeStyle}
           />
         ) : null}
-        {hasBlocks && panel === 'search' ? (
+        {hasBlocks && chromeReady && panel === 'search' ? (
           <SearchPanel
             query={query}
             onQuery={handleQuery}
@@ -1307,9 +1771,11 @@ export function Reader(props) {
             theme={theme}
             blocks={blocks}
             focusSignal={focusSignal}
+            instanceId={instanceId}
+            chromeStyle={scopeStyle}
           />
         ) : null}
-        {hasBlocks && panel === 'settings' ? (
+        {hasBlocks && chromeReady && panel === 'settings' ? (
           <SettingsPanel
             settings={settings}
             onChange={updateSettings}
@@ -1317,9 +1783,23 @@ export function Reader(props) {
             onClose={closePanel}
             t={T}
             theme={theme}
+            instanceId={instanceId}
+            chromeStyle={scopeStyle}
           />
         ) : null}
-        {toast ? <Toast key={toast.id} message={toast.message} onDone={dismissToast} theme={theme} /> : null}
+        {chromeReady && toast ? (
+          <Toast key={toast.id} message={toast.message} onDone={dismissToast} theme={theme} instanceId={instanceId} chromeStyle={scopeStyle} />
+        ) : null}
+        {chromeReady && quoteAction ? (
+          <QuoteAction
+            anchor={quoteAction.anchor}
+            onQuote={handleQuoteAction}
+            t={T}
+            theme={theme}
+            instanceId={instanceId}
+            chromeStyle={scopeStyle}
+          />
+        ) : null}
       </>
     )
   }
@@ -1330,11 +1810,12 @@ export function Reader(props) {
         ref={rootRef}
         className={'v2-reader' + (empty ? ' is-empty' : '')}
         data-v2-reader=""
+        data-v2-instance={instanceId}
         data-v2-theme={theme}
         data-v2-font={settings.font}
         data-v2-empty={empty ? 'true' : undefined}
         data-v2-streaming={streaming ? 'true' : undefined}
-        style={cssVars}
+        style={scopeStyle}
       >
         {hasBlocks ? (
           <>

@@ -1,11 +1,11 @@
-# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.2, 2026-12-26)
+# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.5, 2026-12-29)
 
 From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) is archived; do not copy its React state machine / sticky toolbar / host MarkdownText.
 
 ## Hard performance rules
 
 1. Do NOT import or render the host `MarkdownText` / Shiki / `@deepseek-ai/dsh-client-ui-primitives` (we use our own markdown-it renderer).
-2. No `position: sticky` element inside the host scroller. Any persistent chrome (progress bar, top toolbar, panels, toast) must be `position: fixed` via `createPortal(document.body)`; no layout effect on the scrolled document. The v2.0.2 toolbar is fixed to the pane top and reserves space with reader padding; it is not `sticky`.
+2. No `position: sticky` element inside the host scroller. Any persistent chrome (progress bar, top toolbar, panels, toast, quote action) must be `position: fixed` via `createPortal(document.body)`; no layout effect on the scrolled document. The toolbar is fixed to the pane top and reserves space with reader padding; it is not `sticky`. Since v2.0.4, instance-owned chrome variables (`--v2-*` settings tokens and `--v2-pane-*` geometry) are applied inline to each reader's own portal roots instead of shared `<html>`, so split or floating readers do not overwrite each other. Chrome must stay in the host-safe z-index band 62–64 (above rightbar content/floats 60 and gesture shield 61, below app-cast 65, DockKit menus/drawer 70/71, modals 1000 and host menus/toasts 1100), and must unmount/hide when its pane is collapsed, inert, hidden or off-screen.
 3. Never call React setState per scroll frame. Scroll progress updates a ref-held transform in rAF; active outline heading uses IntersectionObserver / sparse state changes only.
 4. Use browser-native content-visibility virtualization: every top-level block wrapper has `content-visibility: auto; contain-intrinsic-size: auto <estimate>` (CSS). Do not render KaTeX or syntax-highlighted code until the block intersects the viewport (+overscan).
 5. Parse only once per settled text; debounce streaming reparse (~160 ms trailing) and avoid re-parsing unchanged text. One markdown-it instance reused.
@@ -57,24 +57,27 @@ export function buildCssVars(settings) -> { "--v2-bg": ..., ... } // object appl
 
 ### ui.jsx exports
 ```js
-export function FloatingDock({ onOutline, onSearch, onSettings, onTheme, onFontDown, onFontUp, fontSize, paneWidth, title, theme, t })  // fixed top toolbar (keeps the historical name)
-export function OutlinePanel({ headings, activeId, onSelect, onClose, t })
-export function SearchPanel({ query, onQuery, matches, index, onNext, onPrev, onSelect, onClose, t })
-export function SettingsPanel({ settings, onChange, onReset, onClose, t })
-export function Toast({ message, onDone })
+export function FloatingDock({ onOutline, onSearch, onSettings, onTheme, onFontDown, onFontUp, fontSize, paneWidth, title, theme, t, panel, instanceId, chromeStyle })  // fixed top toolbar (keeps the historical name)
+export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme, instanceId, chromeStyle })
+export function SearchPanel({ query, onQuery, matches, index, onNext, onPrev, onSelect, onClose, t, theme, blocks, focusSignal, maxHits, instanceId, chromeStyle })
+export function SettingsPanel({ settings, onChange, onReset, onClose, t, theme, instanceId, chromeStyle })
+export function Toast({ message, onDone, theme, duration, instanceId, chromeStyle })
+export function QuoteAction({ anchor, onQuote, t, theme, instanceId, chromeStyle })  // selection quote pill affixed near the reader selection
 ```
-- All panels are portalled fixed elements (right side, below the top toolbar at +60px), with close on Escape/outside click. Focus trap not mandatory; aria labels yes. The toolbar is fixed to `--v2-pane-top` and uses `is-compact`/`is-narrow` pane-width classes.
+- All panels are portalled fixed elements (right side, below the top toolbar at +60px), with close on Escape/outside click. Focus trap not mandatory; aria labels yes. Every portalled root receives its own instance's `chromeStyle` (theme tokens + measured `--v2-pane-*` box) and `data-v2-instance`; nothing is scoped on shared `<html>`. The toolbar is fixed to `--v2-pane-top` and uses `is-compact`/`is-narrow` pane-width classes.
 - `t` = tiny i18n function from Reader (zh when navigator.language starts zh, else en).
 
 ### Reader.jsx
 - `export function Reader(props)`; read `text = props.content?.kind === "text" ? props.content.text : ""`, `streaming = !props.content?.eof`.
-- Root `.v2-reader` with `data-v2-reader` and inline CSS vars from settings. Inside: `.v2-hero` (title from resourceAddress last segment or content? use resourceAddress), `.v2-stats`, `.v2-blocks` (map blocks to `<div class="v2-block" data-v2-block-index data-v2-type data-v2-block-id>` with dangerouslySetInnerHTML). `.v2-footer` end mark.
+- Root `.v2-reader` with `data-v2-reader`, its instance id and inline CSS vars from settings + measured pane box. Inside: `.v2-hero` (title from resourceAddress last segment or content? use resourceAddress), `.v2-stats`, `.v2-blocks` (map blocks to `<div class="v2-block" data-v2-block-index data-v2-type data-v2-block-id>` with dangerouslySetInnerHTML). `.v2-footer` end mark.
 - Scroller discovery: `root.closest("[data-textpreview-body]")`; attach passive scroll -> rAF update progress fill transform (`scaleX`), no state.
 - Hydration: IntersectionObserver(root=scroller, rootMargin: "600px 0px") observing `.v2-block`; on intersect -> hydrateBlock; unobserve when hydrated (re-observe on new parse).
 - Active outline heading: IntersectionObserver(root=scroller, rootMargin: "-8% 0px -82% 0px") on heading blocks; set active heading id via state only when it changes.
 - Search: matches = findMatches(blocks, query); current index; on next/prev scroll to block (getBoundingClientRect relative to scroller; add 24px margin) + add flash class to block for 1.2s; no text-range highlight required in v1.
 - Outline jump: scroll to block element offset with `scroller.scrollTo({top, behavior: reduced ? "auto" : "smooth"})`.
-- Settings persisted via settings.js; theme quick-toggle cycles themes; `Ctrl/Cmd+F` opens search and focuses input; Escape closes panel; `/` opens search only when not typing.
+- Settings persisted via settings.js; theme quick-toggle cycles themes; `Ctrl/Cmd+F` opens search and focuses input; Escape closes panel; `/` opens search only when not typing. With several mounted readers (split right sidebar / floating previews), keyboard shortcuts and Escape are handled only by the active or target-owning instance, and focus restoration targets that instance's own toolbar button.
+- Selection quote: Reader receives the session-standard `inputActions`; when a non-empty selection has both endpoints inside this reader's `.v2-blocks`, show a fixed `QuoteAction` pill near the selection and, on click, re-read the live selection and call `inputActions.insertQuote(text)` (feature-detect). Never write composer DOM; success clears the selection and hides the pill, failure keeps both and shows a toast. Position and theme follow the same instance scope; hide on collapse, scroll, resize, Escape, outside click, empty doc and doc switch.
+- Pane geometry/visibility: measure the reader's own `[data-textpreview-body]` box and treat `visibility:hidden`, `inert`/`aria-hidden` ancestors and off-screen rects as hidden (no chrome, no active shortcut ownership). Re-measure on ResizeObserver, window resize, IntersectionObserver and ancestor attribute mutations, with a bounded rAF follow window for position-only host transitions; yield keyboard shortcuts to open host overlays (`[aria-modal="true"]`, menus, shortcut modal, inert root).
 - Streaming: debounce parse 160ms; when text is settled parse immediately. Keep previous blocks during reparse to avoid blank flicker. Cancel timers on unmount/doc change.
 - Empty text: show empty state `.v2-empty` ("No content / 暂无内容").
 - Optional: doc switch resets scrollTop to 0? The host likely resets; don't force unless simple.

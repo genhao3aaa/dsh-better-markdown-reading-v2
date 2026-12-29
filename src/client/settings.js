@@ -156,8 +156,8 @@ export function themeLabel(id, lang) {
 }
 
 /**
- * Build the CSS custom properties applied inline on .v2-reader (and mirrored
- * onto <html> while mounted so portalled chrome inherits the exact values).
+ * Build the CSS custom properties applied inline on each instance's .v2-reader
+ * and on every portalled chrome root (never on shared <html>).
  * Formats: sizes are "<n>px", line-height is unitless, fonts are full stacks,
  * shadow is an rgba colour.
  * @param {object} settings

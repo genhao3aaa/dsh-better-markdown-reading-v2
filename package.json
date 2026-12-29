@@ -1,6 +1,6 @@
 {
   "name": "dsh-better-markdown-reading-v2",
-  "version": "2.0.3",
+  "version": "2.0.5",
   "description": "A from-scratch, virtualized, buttery-smooth Markdown reader for DeepSeek Harness document previews.",
   "license": "MIT",
   "type": "module",

@@ -3,15 +3,15 @@
  *
  * Everything here is rendered through portals directly under document.body as
  * position:fixed siblings of the host app, so the reading surface never
- * reserves layout space for chrome. Theme tokens arrive through the --v2-*
- * variables mirrored onto <html> (and the data-v2-theme attribute as a CSS
- * fallback), so portals look identical to the article.
+ * reserves layout space for chrome. Each portal root receives its own
+ * reader's --v2-* tokens and --v2-pane-* box via `chromeStyle`, so split or
+ * floating readers stay independent; `data-v2-theme` remains the CSS fallback.
  */
-import React, { useEffect, useId, useRef } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CONTENT_WIDTH, FONT_SIZE, FONTS, LINE_HEIGHT, THEMES, getTheme } from './settings.js'
 import {
-  IconArrowDown, IconArrowUp, IconCheck, IconClose, IconMoon, IconOutline, IconReset,
+  IconArrowDown, IconArrowUp, IconCheck, IconClose, IconMoon, IconOutline, IconQuote, IconReset,
   IconSearch, IconSliders, IconSun,
 } from './icons.jsx'
 
@@ -91,7 +91,7 @@ function snippetFor(match, blocks, query) {
 
 export function FloatingDock({
   onOutline, onSearch, onSettings, onTheme, onFontDown, onFontUp,
-  fontSize = 17, paneWidth = 0, title = '', theme, t, panel = null,
+  fontSize = 17, paneWidth = 0, title = '', theme, t, panel = null, instanceId = null, chromeStyle = null,
 }) {
   const themeObj = getTheme(theme)
   const themeName = isZh(t) ? themeObj.name : themeObj.nameEn
@@ -108,7 +108,9 @@ export function FloatingDock({
       aria-label={label(t, 'toolbar.label', 'Reader toolbar')}
       data-v2-dock=""
       data-v2-toolbar=""
+      data-v2-instance={instanceId}
       data-v2-theme={theme}
+      style={chromeStyle}
     >
       <div className="v2-toolbar-lead">
         <span className="v2-toolbar-mark" aria-hidden="true" />
@@ -198,7 +200,7 @@ export function FloatingDock({
 
 /* ───────────────────────────── Outline ───────────────────────────── */
 
-export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme }) {
+export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme, instanceId = null, chromeStyle = null }) {
   const listRef = useRef(null)
   const panelRef = useRef(null)
   const items = Array.isArray(headings) ? headings : []
@@ -228,7 +230,9 @@ export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme }
       role="dialog"
       aria-label={label(t, 'outline.aria', 'Document outline')}
       data-v2-panel="outline"
+      data-v2-instance={instanceId}
       data-v2-theme={theme}
+      style={chromeStyle}
       tabIndex={-1}
     >
       <div className="v2-panel-head">
@@ -275,7 +279,7 @@ export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme }
 /* ───────────────────────────── Search ───────────────────────────── */
 
 export function SearchPanel({
-  query, onQuery, matches, index, onNext, onPrev, onSelect, onClose, t, theme, blocks, focusSignal = 0, maxHits = SEARCH_HIT_LIMIT,
+  query, onQuery, matches, index, onNext, onPrev, onSelect, onClose, t, theme, blocks, focusSignal = 0, maxHits = SEARCH_HIT_LIMIT, instanceId = null, chromeStyle = null,
 }) {
   const inputRef = useRef(null)
   const listRef = useRef(null)
@@ -335,7 +339,9 @@ export function SearchPanel({
       role="dialog"
       aria-label={label(t, 'search.title', 'Search')}
       data-v2-panel="search"
+      data-v2-instance={instanceId}
       data-v2-theme={theme}
+      style={chromeStyle}
     >
       <div className="v2-panel-head">
         <h2 className="v2-panel-title">{label(t, 'search.title', 'Search')}</h2>
@@ -446,7 +452,7 @@ export function SearchPanel({
 
 /* ───────────────────────────── Settings ───────────────────────────── */
 
-export function SettingsPanel({ settings, onChange, onReset, onClose, t, theme }) {
+export function SettingsPanel({ settings, onChange, onReset, onClose, t, theme, instanceId = null, chromeStyle = null }) {
   const panelRef = useRef(null)
   const uid = useId()
   const base = 'v2-set-' + String(uid).replace(/[^a-zA-Z0-9_-]/g, '')
@@ -468,7 +474,9 @@ export function SettingsPanel({ settings, onChange, onReset, onClose, t, theme }
       role="dialog"
       aria-label={label(t, 'settings.title', 'Reading settings')}
       data-v2-panel="settings"
+      data-v2-instance={instanceId}
       data-v2-theme={theme}
+      style={chromeStyle}
       tabIndex={-1}
     >
       <div className="v2-panel-head">
@@ -615,7 +623,7 @@ export function SettingsPanel({ settings, onChange, onReset, onClose, t, theme }
 
 /* ───────────────────────────── Toast ───────────────────────────── */
 
-export function Toast({ message, onDone, theme, duration = 2400 }) {
+export function Toast({ message, onDone, theme, duration = 2400, instanceId = null, chromeStyle = null }) {
   const doneRef = useRef(onDone)
   doneRef.current = onDone
 
@@ -629,9 +637,95 @@ export function Toast({ message, onDone, theme, duration = 2400 }) {
 
   if (!message) return null
   return portal(
-    <div className="v2-toast" role="status" aria-live="polite" aria-atomic="true" data-v2-toast="" data-v2-theme={theme}>
+    <div className="v2-toast" role="status" aria-live="polite" aria-atomic="true" data-v2-toast="" data-v2-instance={instanceId} data-v2-theme={theme} style={chromeStyle}>
       <span className="v2-toast-icon" aria-hidden="true"><IconCheck size={15} /></span>
       <span className="v2-toast-text">{message}</span>
     </div>,
+  )
+}
+
+/* ─────────────────────── Selection quote action ─────────────────────── */
+
+function clampNumber(value, min, max) {
+  if (max < min) return min
+  return Math.min(max, Math.max(min, value))
+}
+
+/** Position the quote pill just below (forward) or above (backward) the selection. */
+function placeQuoteAction(anchor, width, height) {
+  const gap = 8
+  const pad = 8
+  const viewportWidth = typeof window !== 'undefined' ? (window.innerWidth || document.documentElement.clientWidth || 0) : 0
+  const viewportHeight = typeof window !== 'undefined' ? (window.innerHeight || document.documentElement.clientHeight || 0) : 0
+  const pane = anchor.pane || { left: 0, top: 0, right: viewportWidth, bottom: viewportHeight }
+  const minLeft = Math.max(pane.left, 0) + pad
+  const maxLeft = Math.min(pane.right, viewportWidth) - pad - width
+  const minTop = Math.max(pane.top, 0) + pad
+  const maxTop = Math.min(pane.bottom, viewportHeight) - pad - height
+  const first = anchor.firstRect
+  const last = anchor.lastRect
+  const belowTop = last.bottom + gap
+  const aboveTop = first.top - gap - height
+  const belowFits = belowTop + height <= Math.min(pane.bottom, viewportHeight) - pad
+  const aboveFits = aboveTop >= Math.max(pane.top, 0) + pad
+  const preferAbove = anchor.direction === 'backward'
+  let top
+  let left
+  if (preferAbove ? aboveFits : belowFits) {
+    top = preferAbove ? aboveTop : belowTop
+    left = preferAbove ? first.left : last.right - width
+  } else if (preferAbove ? belowFits : aboveFits) {
+    top = preferAbove ? belowTop : aboveTop
+    left = preferAbove ? last.right - width : first.left
+  } else {
+    top = belowTop
+    left = last.right - width
+  }
+  return {
+    left: Math.round(clampNumber(left, minLeft, maxLeft)),
+    top: Math.round(clampNumber(top, minTop, maxTop)),
+  }
+}
+
+export function QuoteAction({ anchor, onQuote, t, theme, instanceId = null, chromeStyle = null }) {
+  const ref = useRef(null)
+  const [place, setPlace] = useState(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !anchor) return
+    const rect = el.getBoundingClientRect()
+    const next = placeQuoteAction(anchor, rect.width, rect.height)
+    setPlace(previous => (
+      previous && previous.left === next.left && previous.top === next.top ? previous : next
+    ))
+  }, [anchor])
+
+  const style = {
+    ...chromeStyle,
+    left: (place ? place.left : -9999) + 'px',
+    top: (place ? place.top : -9999) + 'px',
+  }
+  const actionLabel = label(t, 'quote.action', 'Quote text')
+  return portal(
+    <button
+      type="button"
+      ref={ref}
+      className="v2-quote-action"
+      data-v2-quote-action=""
+      data-v2-instance={instanceId}
+      data-v2-theme={theme}
+      style={style}
+      aria-label={actionLabel}
+      title={label(t, 'quote.tooltip', 'Quote in chat')}
+      onPointerDown={event => { event.preventDefault(); event.stopPropagation() }}
+      onClick={event => {
+        event.stopPropagation()
+        if (typeof onQuote === 'function') onQuote()
+      }}
+    >
+      <IconQuote size={15} />
+      <span>{actionLabel}</span>
+    </button>,
   )
 }

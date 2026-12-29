@@ -6,7 +6,7 @@
 
 v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` 把文档解析成顶层块，只渲染轻量块外壳，把 KaTeX 公式和 highlight.js 代码高亮推迟到块接近视口时才做。目标很直接：**打开快、滚动稳、排版耐看**。v1 的批注、问 Agent、目录内公式等不在 v2 范围内；v2 的顶部工具栏只保留目录、搜索、主题、设置与字号快捷按钮。
 
-- 当前版本：**2.0.3**（DSH 0.3.x–0.4.x，已在 0.4.0-rc.1 上验证；`engines.dsh` 为 `>=0.3.0-rc.1 <0.5.0-0`）
+- 当前版本：**2.0.5**（DSH 0.3.x–0.4.x，已在 0.4.0-rc.1 上验证；`engines.dsh` 为 `>=0.3.0-rc.1 <0.5.0-0`）
 - 许可证：MIT · 零运行时依赖（客户端依赖全部打进 `lib/client.js`）
 - 架构说明：[docs/DESIGN.md](docs/DESIGN.md) · 实现契约：[docs/SPEC.md](docs/SPEC.md)
 
@@ -16,6 +16,7 @@ v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` �
 - **滚动路径干净**：`scroll` 事件被动监听 → 一次 `requestAnimationFrame` → 直接写进度条 `transform`，**不调用 React setState**。当前章节由 `IntersectionObserver` 稀疏更新；顶部工具栏、目录、搜索、设置、提示、进度条全部是 `position: fixed` 的 `document.body` portal，滚动正文时不存在 sticky 布局。
 - **舒服的排版**：暖纸（纸感）默认主题，另备暖褐、素白、墨夜；无衬线 / 衬线两种正文字体，字号 14–24 px、行距 1.5–2.2、版心 600–980 px，所有主题正文对比度均通过 WCAG AA 校验（≥ 4.5:1）。
 - **目录 + 全文查找 + 键盘**：点击目录跳转并高亮目标块；查找按字面量、大小写不敏感、逐块匹配，Enter / Shift+Enter 逐条跳转；`Ctrl/⌘+F`、`/`、`Esc` 全键盘可用。
+- **划词引用到对话**：在正文里用鼠标划选文字后，选区旁出现「引用文本」胶囊按钮；点一下即把选区插入当前会话的输入框。复用宿主原生 `inputActions.insertQuote` 与 QuoteNode：保留已有草稿、一步撤销、发送时按宿主规则序列化为 `> …` 引用；阅读器不改写文档，也不写入 composer DOM。
 - **流式友好**：流式追加时 160 ms 尾部防抖（最长等待 420 ms）合并重解析；重解析期间保留上一版块，不闪空白；文本未变绝不重复解析。
 - **按需数学与代码**：`$…$`、`$$…$$`、`\(…\)`、`\[…\]`、Typora 多行 `$ … $` 块与 `\begin{equation}`/`align` 等公式，和代码块只在进入视口前 600 px 观察带后排队，用户滚动停下约 380 ms 才用 KaTeX / highlight.js 水合，并按 ≤5 ms 时间片分批执行（屏幕内块优先于缓冲带，每个时间片最多水合一个含公式 / 代码的块）；带语言标签与一键复制（含降级方案）。未知语言保持纯文本，公式出错回退为 TeX 原文，绝不把异常抛进 React 渲染。
 - **安全与克制**：`html: false`（原始 HTML 一律转义）、外链一律 `target="_blank" rel="noreferrer noopener"`、图片懒加载；没有网络请求、没有遥测、不读取或改写源文件；只有阅读偏好写入 `localStorage`。
@@ -49,12 +50,13 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 ### 阅读排版与主题
 
 - **四套阅读主题**，全部用 CSS 自定义属性驱动：**纸感**（`paper`，暖纸）、**暖褐**（`sepia`）、**素白**（`light`）、**墨夜**（`dark`）。顶栏上的主题按钮按此顺序轮换，设置面板里可直接点选。
-- **顶部工具栏**：固定在阅读窗格上沿（宿主标签 / 路径栏下方，`--v2-pane-top`），不随正文滚动；左侧显示当前文档标题，右侧依次是目录、搜索、主题、设置与 A− / A+ 字号快捷控制。它是 fixed portal，不参与滚动锚点；按窗格宽度自适应（< 600 px 只留图标，< 430 px 隐藏标题）。
+- **顶部工具栏**：固定在阅读窗格上沿（宿主标签 / 路径栏下方，`--v2-pane-top`），不随正文滚动；左侧显示当前文档标题，右侧依次是目录、搜索、主题、设置与 A− / A+ 字号快捷控制。它是 fixed portal，不参与滚动锚点；按窗格宽度自适应（< 600 px 只留图标，< 430 px 隐藏标题）。每个阅读器实例单独持有自己的窗格坐标与主题变量，因此把右侧栏分成左右两栏（或同时打开浮动预览）时，每个窗格都有自己的顶栏、进度条与面板，不再互相覆盖。阅读器浮层使用宿主安全层级（62–64），位于右栏内容/浮窗之上、`app-cast`（65）、DockKit 菜单（70/71）、设置弹窗（1000）与宿主菜单/提示（1100）之下；收起右侧栏时浮层整体隐藏，重新展开后自动恢复对齐。
+- **划词引用**：在正文中用鼠标划选文字（或键盘选中）后，在选区附近显示带引用图标的「引用文本」按钮；点击后通过宿主公开 API 插入原生引用。选中文本只取本阅读窗格 `.v2-blocks` 内的可见纯文本（保留换行和代码缩进）；取消选区、`Esc`、点击别处、滚动或失去布局时按钮会消失。对话框不可写时保留选区并提示，绝不直接改输入框 DOM。
 - **排版可调**：正文字号 14–24 px、行距 1.5–2.2、版心宽度 600–980 px（每档 20 px）、正文字体「无衬线 / 衬线」；「恢复默认」一键回到 17 px / 1.8 / 760 / 无衬线。
 - **自动记忆**：设置保存在当前浏览器 profile 的 `localStorage`（键 `dsh.bmr.v2.settings`），跨文档、跨会话复用；存储不可用、配额满或 JSON 损坏时安全回退到默认值并提示。
 - **报道式头部**：标题取自文档地址（没有地址时回退到第一个标题），下方显示估算字数、预计阅读分钟数、标题数；流式生成时显示「生成中…」；文末有「完」标记。
 - **空状态**：空文档 / 仅 frontmatter 的文档显示「暂无内容」，不渲染工具栏；标题、正文与目录区域都带中英文界面文案（按 `navigator.language` 自动选择 zh / en）。
-- **响应式**：版心宽度取 `min(100%, var(--v2-content-width))`；在 1440×900 和约 600 px 宽的右侧预览栏都能舒适阅读；浮层锚定在预览窗格（`--v2-pane-left/width/right`），不会按整窗乱飘。
+- **响应式**：版心宽度取 `min(100%, var(--v2-content-width))`；在 1440×900 和约 600 px 宽的右侧预览栏都能舒适阅读；浮层按各自阅读器实测的窗格边界（`--v2-pane-left/width/right`）就地锚定，不会按整窗乱飘。
 - **无障碍**：进度条带 `role="progressbar"` 与 `aria-valuenow`（仅在整数百分比变化时写入）；面板是带 `aria-label` 的 `role="dialog"`；顶栏按钮有 `aria-expanded`/`aria-pressed`；toast 为 `role="status"`；支持 `prefers-reduced-motion`（跳转改为瞬时）与 `:focus-visible`。
 - **Markdown 支持**：GFM 表格、删除线、任务列表复选框（只读）、标题 h1–h6、段落、引用、有序 / 无序 / 嵌套列表、分隔线、行内代码、图片、链接、加粗 / 斜体、自动链接（`linkify`）；YAML frontmatter 被剥离，不计入正文与统计；原始 HTML 一律转义显示。
 
@@ -81,12 +83,12 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 - 输入即查找：`findMatches(blocks, query)` 对每个块的纯文本做**字面量、大小写不敏感、非重叠、从左到右**的匹配，查询首尾空白会被去掉；空查询不返回结果。正则元字符（`.`、`+`、`(`、`$`…）按普通字符处理，CJK 也能查。
 - 搜索范围包括代码块原文与公式 TeX 原文，但**不包括** Markdown 链接目标地址与 HTML 属性；不匹配跨块短语。
 - 面板显示全部命中数；结果列表最多渲染前 60 条（DOM 保护），其余仍可通过 Enter / 下一处逐条跳转；输入新查询自动跳到第一处。
-- 跳转：点击结果会跳到对应块并闪烁，查找面板保持打开；`Esc` 关闭面板并把焦点还回顶栏按钮；点击面板外也会关闭。
+- 跳转：点击结果会跳到对应块并闪烁，查找面板保持打开；`Esc` 关闭面板并把焦点还回顶栏按钮；点击面板外也会关闭。分屏时，快捷键与 `Esc` 只作用于当前聚焦（或最近操作）的阅读窗格，焦点也只回到同一窗格的对应顶栏按钮。
 
 ### 设置面板
 
 - 主题卡片（4 套）、字号滑杆、行距滑杆、版心宽度滑杆、正文字体分段按钮、恢复默认。
-- 每次修改即时应用（`buildCssVars` 输出 `--v2-*` 变量，作用于 `.v2-reader` 并镜像到 `<html>` 供 portal 使用），并写入 `localStorage`；写入失败用 toast 明示，不会假装保存成功。
+- 每次修改即时应用（`buildCssVars` 输出 `--v2-*` 变量，直接作用于该实例的 `.v2-reader` 及其各个 portal 根节点，不写入共享的 `<html>`），并写入 `localStorage`；写入失败用 toast 明示，不会假装保存成功。分屏时切换其中一个窗格的主题，不会改动另一个窗格。
 
 ## 键盘与鼠标
 
@@ -95,7 +97,8 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 | `Ctrl+F` / `⌘F` | 打开并聚焦文档查找（阅读器 / 面板 / 顶栏内；不抢宿主其他输入框） |
 | `/` | 不在输入框时打开查找 |
 | `Enter` / `Shift+Enter`（查找输入框内） | 下一处 / 上一处匹配，并跳转 + 闪烁目标块 |
-| `Esc` | 关闭当前面板；焦点回到对应顶栏按钮。没有面板打开时交给宿主处理（例如关闭预览） |
+| `Esc` | 关闭当前阅读窗格的面板；焦点回到同一窗格的对应顶栏按钮。没有面板打开时交给宿主处理（例如关闭预览） |
+| 鼠标划选正文 | 选区旁出现「引用文本」胶囊；点击把引用插入当前会话对话框，`Esc` 或点击别处取消 |
 | 点击顶栏：目录 / 搜索 / 主题 / 设置 / A−、A+ | 打开面板、轮换主题、打开设置或调整字号 |
 | 点击目录项 | 跳到对应块、闪烁约 1.2 秒并关闭目录；平滑滚动跟随 reduced-motion |
 | 点击搜索结果 | 跳到对应块并闪烁；查找面板保持打开，方便继续 Enter 步进 |
@@ -151,9 +154,9 @@ parseDocument(text) ──► blocks[{ id, index, type, html, text, level?, lang
 | [src/client/parser.js](src/client/parser.js) | `parseDocument` / `findMatches`：markdown-it、frontmatter 剥离、公式与代码占位、标题、纯文本投影、统计、查找 |
 | [src/client/hydrate.js](src/client/hydrate.js) | `hydrateBlock` / `isBlockHydrated`：KaTeX、highlight.js core 语言、语言标签、Copy 按钮、错误降级 |
 | [src/client/Reader.jsx](src/client/Reader.jsx) | 文档壳、解析调度、两个 IntersectionObserver、进度 rAF、跳转/闪烁、查找与键盘状态、进度条 portal |
-| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock`（顶部工具栏）、`OutlinePanel`、`SearchPanel`、`SettingsPanel`、`Toast`（全部 fixed portal） |
+| [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock`（顶部工具栏）、`OutlinePanel`、`SearchPanel`、`SettingsPanel`、`Toast`、`QuoteAction`（全部 fixed portal） |
 | [src/client/settings.js](src/client/settings.js) | 4 套主题、默认设置、范围钳制、localStorage 安全读写、`buildCssVars` |
-| [src/client/icons.jsx](src/client/icons.jsx) | 手绘 24 px 内联 SVG 图标，无图标依赖 |
+| [src/client/icons.jsx](src/client/icons.jsx) | 手绘 24 px 内联 SVG 图标（含引用图标），无图标依赖 |
 | [src/client/vendor-css.js](src/client/vendor-css.js) | 水合后的 highlight.js token 配色（用 `--v2-syn-*` 变量适配主题），按需注入 `<style>` |
 | [src/client/styles.css](src/client/styles.css) | 文章排版、主题、`content-visibility`、fixed chrome、响应式与 reduced-motion |
 | [src/client/index.jsx](src/client/index.jsx) | 注册 `md/markdown` 文档查看器与 `sidebar.right.tab.document` 渲染器，导出 `Reader` |
@@ -182,7 +185,7 @@ node scripts/check.mjs
 
 Reader 还暴露只读的 `window.__V2_BENCH__` 遥测（水合排队 / 时间片耗时、进度写入、滚动事件计数），供 `bench/` 与 devtools 读取，卸载时清理。
 
-浏览器行为（真实 DSH Web、滚动 rAF、布局、交互、截图、流式、文档切换）由 `bench/` 下独立的隔离环境基准负责，不在 `check.mjs` 里假装测试。基准不会碰正在使用的 59723 会话。
+浏览器行为（真实 DSH Web、滚动 rAF、布局、交互、截图、流式、文档切换）由 `bench/` 下独立的隔离环境基准负责，不在 `check.mjs` 里假装测试。基准不会碰正在使用的 59723 会话。针对多窗格回归，`bench/scripts/verify-multipane.mjs` 会在隔离 DSH Web 中自动构造全屏双栏，逐项校验两栏顶栏 / 进度条 / 面板几何、主题与字号隔离、关闭标签与退出全屏后的重排，以及 Escape / 焦点恢复 / Ctrl+F 的实例归属；`--expect=bug` 用于确认它能识别旧版重叠缺陷。`bench/scripts/verify-layers-quote.mjs` 另外覆盖右侧栏收起/展开时的浮层隐藏与恢复、宿主设置弹窗下的层级和键盘让位，以及真实鼠标划词→原生引用→保留草稿→一次撤销与双栏引用归属。
 
 ## 数据、隐私与已知限制
 
