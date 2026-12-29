@@ -6,7 +6,7 @@
 
 v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` 把文档解析成顶层块，只渲染轻量块外壳，把 KaTeX 公式和 highlight.js 代码高亮推迟到块接近视口时才做。目标很直接：**打开快、滚动稳、排版耐看**。v1 的批注、问 Agent、目录内公式等不在 v2 范围内；v2 的顶部工具栏只保留目录、搜索、主题、设置与字号快捷按钮。
 
-- 当前版本：**2.0.5**（DSH 0.3.x–0.4.x，已在 0.4.0-rc.1 上验证；`engines.dsh` 为 `>=0.3.0-rc.1 <0.5.0-0`）
+- 当前版本：**2.0.6**（DSH 0.3.x–0.4.x，已在 0.4.0-rc.1 上验证；`engines.dsh` 为 `>=0.3.0-rc.1 <0.5.0-0`；2.0.6 修复本地相对路径图片无法显示）
 - 许可证：MIT · 零运行时依赖（客户端依赖全部打进 `lib/client.js`）
 - 架构说明：[docs/DESIGN.md](docs/DESIGN.md) · 实现契约：[docs/SPEC.md](docs/SPEC.md)
 
@@ -19,7 +19,7 @@ v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` �
 - **划词引用到对话**：在正文里用鼠标划选文字后，选区旁出现「引用文本」胶囊按钮；点一下即把选区插入当前会话的输入框。复用宿主原生 `inputActions.insertQuote` 与 QuoteNode：保留已有草稿、一步撤销、发送时按宿主规则序列化为 `> …` 引用；阅读器不改写文档，也不写入 composer DOM。
 - **流式友好**：流式追加时 160 ms 尾部防抖（最长等待 420 ms）合并重解析；重解析期间保留上一版块，不闪空白；文本未变绝不重复解析。
 - **按需数学与代码**：`$…$`、`$$…$$`、`\(…\)`、`\[…\]`、Typora 多行 `$ … $` 块与 `\begin{equation}`/`align` 等公式，和代码块只在进入视口前 600 px 观察带后排队，用户滚动停下约 380 ms 才用 KaTeX / highlight.js 水合，并按 ≤5 ms 时间片分批执行（屏幕内块优先于缓冲带，每个时间片最多水合一个含公式 / 代码的块）；带语言标签与一键复制（含降级方案）。未知语言保持纯文本，公式出错回退为 TeX 原文，绝不把异常抛进 React 渲染。
-- **安全与克制**：`html: false`（原始 HTML 一律转义）、外链一律 `target="_blank" rel="noreferrer noopener"`、图片懒加载；没有网络请求、没有遥测、不读取或改写源文件；只有阅读偏好写入 `localStorage`。
+- **安全与克制**：`html: false`（原始 HTML 一律转义）、外链一律 `target="_blank" rel="noreferrer noopener"`、图片懒加载；插件自身不发起网络请求、没有遥测、不直接读取或改写源文件。本地图片只通过宿主已鉴权的 `/api/file` 路由加载，HTTP(S) 图片仍由浏览器直接加载；只有阅读偏好写入 `localStorage`。
 
 ## 安装
 
@@ -58,7 +58,7 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 - **空状态**：空文档 / 仅 frontmatter 的文档显示「暂无内容」，不渲染工具栏；标题、正文与目录区域都带中英文界面文案（按 `navigator.language` 自动选择 zh / en）。
 - **响应式**：版心宽度取 `min(100%, var(--v2-content-width))`；在 1440×900 和约 600 px 宽的右侧预览栏都能舒适阅读；浮层按各自阅读器实测的窗格边界（`--v2-pane-left/width/right`）就地锚定，不会按整窗乱飘。
 - **无障碍**：进度条带 `role="progressbar"` 与 `aria-valuenow`（仅在整数百分比变化时写入）；面板是带 `aria-label` 的 `role="dialog"`；顶栏按钮有 `aria-expanded`/`aria-pressed`；toast 为 `role="status"`；支持 `prefers-reduced-motion`（跳转改为瞬时）与 `:focus-visible`。
-- **Markdown 支持**：GFM 表格、删除线、任务列表复选框（只读）、标题 h1–h6、段落、引用、有序 / 无序 / 嵌套列表、分隔线、行内代码、图片、链接、加粗 / 斜体、自动链接（`linkify`）；YAML frontmatter 被剥离，不计入正文与统计；原始 HTML 一律转义显示。
+- **Markdown 支持**：GFM 表格、删除线、任务列表复选框（只读）、标题 h1–h6、段落、引用、有序 / 无序 / 嵌套列表、分隔线、行内代码、图片、链接、加粗 / 斜体、自动链接（`linkify`）；本地相对图片按当前文档所在目录解析（如 `images/fig.png`、`../shared/fig.png`），本地绝对路径与 HTTP(S)/data 图片也可用；YAML frontmatter 被剥离，不计入正文与统计；原始 HTML 一律转义显示。
 
 ### 数学公式与代码块
 
@@ -152,6 +152,7 @@ parseDocument(text) ──► blocks[{ id, index, type, html, text, level?, lang
 | 模块 | 职责 |
 | --- | --- |
 | [src/client/parser.js](src/client/parser.js) | `parseDocument` / `findMatches`：markdown-it、frontmatter 剥离、公式与代码占位、标题、纯文本投影、统计、查找 |
+| [src/client/images.js](src/client/images.js) | 本地图片地址解析：相对路径按源文档目录拼接，经宿主 `/api/file` 加载；远程/data 图片保持原地址 |
 | [src/client/hydrate.js](src/client/hydrate.js) | `hydrateBlock` / `isBlockHydrated`：KaTeX、highlight.js core 语言、语言标签、Copy 按钮、错误降级 |
 | [src/client/Reader.jsx](src/client/Reader.jsx) | 文档壳、解析调度、两个 IntersectionObserver、进度 rAF、跳转/闪烁、查找与键盘状态、进度条 portal |
 | [src/client/ui.jsx](src/client/ui.jsx) | `FloatingDock`（顶部工具栏）、`OutlinePanel`、`SearchPanel`、`SettingsPanel`、`Toast`、`QuoteAction`（全部 fixed portal） |
@@ -179,7 +180,7 @@ node scripts/check.mjs
 - **打包清单**：`package.json` 身份、`exports` 目标存在性、`files` 覆盖、npm scripts、`engines`、`cordis.patch.yml`、`dsh` bundle/client 注入、零运行时依赖、构建产物新鲜度；
 - **构建产物**：`lib/client.js` 用 `vm.Script` 编译；在 `vm` 沙箱里执行 `window.__ModuleLoader__.load` 注册并取出内嵌 CSS 与 `src/client/styles.css` 逐字符比对；`lib/index.js` 作为 ESM 导入并断言导出；bundle 的外部 `require` 白名单；
 - **架构守卫**：全仓库扫描禁止 `MarkdownText` / `dsh-client-ui-primitives` / `Shiki`；客户端源码 import 白名单（只允许本地模块与 react / katex / highlight.js / markdown-it，禁止 `@deepseek-ai/*`）；`position: sticky` 零出现；`content-visibility: auto` 与 7 类块基线估算值，以及 Reader 的逐块高度估算（`estimateBlockHeight` / 内联 `containIntrinsicSize`）；固定定位的进度条 / dock / 面板 / toast；CSS 契约类与 reduced-motion；
-- **解析器**：内联夹具（块序列、ID、标题 ID、公式 / 代码占位、任务列表、表格、链接 / 图片、转义、frontmatter、统计公式、字面量查找）与 436 KB 基准夹具（878 块、163 标题、40 代码块、194 个公式占位、58,153 词 / 265 分钟、`consensus` 1583 处 / `the` 4198 处等）；`findMatches` 大小写、非重叠、逐块、CJK、原文切片、snippet、代码 / 公式可搜索与链接目标不可搜索；
+- **解析器**：内联夹具（块序列、ID、标题 ID、公式 / 代码占位、任务列表、表格、链接 / 图片、转义、frontmatter、统计公式、字面量查找）与 436 KB 基准夹具（878 块、163 标题、40 代码块、194 个公式占位、58,153 词 / 265 分钟、`consensus` 1583 处 / `the` 4198 处等）；本地图片解析（相对 / 上级 / 百分号编码 / 中文目录 / 绝对路径 / 两种基址、远程与 data 放行、未解析时降级 alt、按文档目录区分缓存）以及 Reader 的 `useResource → absolutePath → imageContext` 接线；`findMatches` 大小写、非重叠、逐块、CJK、原文切片、snippet、代码 / 公式可搜索与链接目标不可搜索；
 - **设置**：`DEFAULT_SETTINGS` 精确值、四主题完整 token 与 WCAG AA 对比度、`buildCssVars` 变量、范围钳制、localStorage 往返、损坏 JSON / 抛错存储回退；
 - **文档与资产**：README.zh.md / README.md / DESIGN.md 必要章节与本地链接可达、MIT LICENSE、自包含 36×36 的 icon.svg。
 
@@ -189,8 +190,8 @@ Reader 还暴露只读的 `window.__V2_BENCH__` 遥测（水合排队 / 时间�
 
 ## 数据、隐私与已知限制
 
-- **全部本地**：没有网络请求、没有第三方服务、没有遥测；文档内容只在当前页面内存中解析与显示；阅读设置只写当前 profile 的 `localStorage`（`dsh.bmr.v2.settings`）。插件不读取、不修改源 Markdown 文件。
-- **原始 HTML 不执行**：`html: false`，尖括号与 & 会被转义；外链新标签页 + `noopener`；图片可指向文档提供的地址（与普通 Markdown 阅读器一致，图片由浏览器加载）。
+- **全部本地**：插件自身没有网络请求、没有第三方服务、没有遥测；文档内容只在当前页面内存中解析与显示；阅读设置只写当前 profile 的 `localStorage`（`dsh.bmr.v2.settings`）。插件不直接读取、不修改源 Markdown 文件。
+- **原始 HTML 不执行**：`html: false`，尖括号与 & 会被转义；外链新标签页 + `noopener`。本地图片的相对 / 绝对路径由宿主返回的 `absolutePath` 解析，并只能经已鉴权的 `/api/file` 路由加载；HTTP(S) 与 data 图片按常规浏览器方式加载。文档路径元数据未到、路径无法解析或传输方式不受支持时显示图片 alt 文本，不留下破图图标；这是“由浏览器直接解析相对 URL”与“完全禁用本地图片”之外的第三条路。
 - **没有 v1 功能**：批注 / 高亮 / 选区问 Agent / 原位查找高亮 / 目录内公式 / 当前章节标签 / 自定义主题与字体全部不包含在 v2；顶部工具栏只提供目录、搜索、主题、设置与字号快捷控制。目录和搜索结果只会跳转并闪烁目标块，不做正文内文本高亮。
 - **查找边界**：字面量、逐块、非重叠；不支持正则与跨块短语；链接 URL 不参与；最多渲染前 60 条结果（总数与逐条跳转不受限）；结果列表只渲染前 60 条，超出部分通过 Enter / 下一处继续跳转。
 - **性能边界**：冷开含宿主完整启动约 1.1 s（到阅读器约 0.8 s），软开约 0.5 s；5 s 快速滚轮期间 42–48 次 `content-visibility` 布局高于 SPEC ≤8 目标，但没有 >50 ms 的帧、Long Task 或 LoAF；关闭 CV 的消融更差，故保留 CV auto。详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。

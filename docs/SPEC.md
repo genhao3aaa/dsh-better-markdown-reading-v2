@@ -1,4 +1,4 @@
-# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.5, 2026-12-29)
+# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.6, 2026-12-29)
 
 From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) is archived; do not copy its React state machine / sticky toolbar / host MarkdownText.
 
@@ -24,17 +24,18 @@ From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) 
 
 ### parser.js
 ```js
-export function parseDocument(text) -> {
+export function parseDocument(text, images?) -> {
   blocks: [{ id, index, type, html, text, level?, lang? }],
   headings: [{ id, level, text, blockIndex }],
   stats: { words, cjk, units, minutes },
 }
 export function findMatches(blocks, query) -> [{ blockIndex, start, end, text }]  // case-insensitive; plain block text
 ```
+- `images` is optional `{ baseUri, documentPath }`. When supplied, local image destinations (relative or absolute file paths) rewrite to `<baseUri>/api/file?path=<encoded absolute path>`; relative paths join the source document's directory, query/fragment suffixes are stripped, URL escapes decoded once, HTTP(S)/data links stay untouched, and an unresolved local image renders its alt text (`<span class="v2-image-fallback">`) instead of a broken `<img>`. The parse cache key includes `baseUri` and `documentPath`. Without `images`, authored `src` values remain unchanged (pure-parser behaviour and existing fixtures).
 - `blocks` = top-level markdown blocks (heading/paragraph/code/blockquote/list/table/math/hr/other). `html` is rendered HTML for the block. `id` = `v2-b-${index}`. Heading DOM id = `v2-h-${headingIndex}` (put on the h1..h6 in html; heading object id equals that). `text` = plain searchable text.
 - Code fence: html is `<pre class="v2-code" data-v2-lang="js"><code class="v2-code-raw">escaped code</code></pre>` (no highlight yet); set block.lang + block.text = raw code.
 - Math placeholders: block math `<div class="v2-math-block" data-v2-tex="escaped"></div>`; inline math `<span class="v2-math-inline" data-v2-tex="escaped"></span>`. `text` includes raw TeX.
-- Other markdown-it output: html:false, linkify:true, typographer:false, breaks:false; GFM tables + strikethrough built in; add simple task-list checkboxes; links get `target="_blank" rel="noreferrer noopener"`; images `loading="lazy" decoding="async"`.
+- Other markdown-it output: html:false, linkify:true, typographer:false, breaks:false; GFM tables + strikethrough built in; add simple task-list checkboxes; links get `target="_blank" rel="noreferrer noopener"`; images `loading="lazy" decoding="async"`. Local-image rewriting uses `src/client/images.js` (`resolveImageDestination` / `fileMediaUrl`); URLs match the host preview's authenticated `/api/file` route on both HTTP(S) and `dsh-app://app/` bases.
 - Empty/whitespace doc: blocks=[], headings=[], stats zeros.
 
 ### hydrate.js
@@ -69,6 +70,7 @@ export function QuoteAction({ anchor, onQuote, t, theme, instanceId, chromeStyle
 
 ### Reader.jsx
 - `export function Reader(props)`; read `text = props.content?.kind === "text" ? props.content.text : ""`, `streaming = !props.content?.eof`.
+- Image plumbing: call the slot-provided `props.useResource(resourceAddress)` and read `.value.absolutePath`; build `imageContext = {baseUri: document.baseURI, documentPath}` and pass it to the initial `safeParse` and every reparse. The parse effect includes `imageBaseUri` / `documentPath` in its equality check and commits immediately when metadata arrives, even while the text is unchanged or still streaming. Browser `document.baseURI` supplies `http(s)` or `dsh-app://app/`; the reader never reads source files.
 - Root `.v2-reader` with `data-v2-reader`, its instance id and inline CSS vars from settings + measured pane box. Inside: `.v2-hero` (title from resourceAddress last segment or content? use resourceAddress), `.v2-stats`, `.v2-blocks` (map blocks to `<div class="v2-block" data-v2-block-index data-v2-type data-v2-block-id>` with dangerouslySetInnerHTML). `.v2-footer` end mark.
 - Scroller discovery: `root.closest("[data-textpreview-body]")`; attach passive scroll -> rAF update progress fill transform (`scaleX`), no state.
 - Hydration: IntersectionObserver(root=scroller, rootMargin: "600px 0px") observing `.v2-block`; on intersect -> hydrateBlock; unobserve when hydrated (re-observe on new parse).
@@ -84,13 +86,14 @@ export function QuoteAction({ anchor, onQuote, t, theme, instanceId, chromeStyle
 
 ## CSS class contract (css-dev)
 Root + blocks: `.v2-reader`, `.v2-hero`, `.v2-title`, `.v2-stats`, `.v2-blocks`, `.v2-block`, `.v2-block[data-v2-type="heading|paragraph|code|blockquote|list|table|math|hr"]`, `.v2-footer`, `.v2-empty`.
-Inline markdown: `.v2-reader h1..h6`, `p`, `a`, `blockquote`, `ul/ol`, `li`, `table`, `thead`, `th`, `td`, `img`, `hr`, `strong`, `em`, `del`, `code` (inline), `pre.v2-code > code`, `.v2-code-lang`, `.v2-copy`, `.v2-copy.is-copied`, `.v2-math-inline`, `.v2-math-block`, `.katex-display`.
+Inline markdown: `.v2-reader h1..h6`, `p`, `a`, `blockquote`, `ul/ol`, `li`, `table`, `thead`, `th`, `td`, `img`, `hr`, `strong`, `em`, `del`, `code` (inline), `pre.v2-code > code`, `.v2-code-lang`, `.v2-copy`, `.v2-copy.is-copied`, `.v2-math-inline`, `.v2-math-block`, `.katex-display`, `.v2-image-fallback`.
 Chrome (portalled): `.v2-progress`, `.v2-progress-fill`, `.v2-dock.v2-toolbar`, `.v2-toolbar-lead`, `.v2-toolbar-title`, `.v2-toolbar-actions`, `.v2-toolbar-label`, `.v2-toolbar-step`, `.v2-toolbar-fontvalue`, `.v2-dock-btn`, `.v2-dock-sep`, `.v2-dock-btn` (4 actions: outline/search/theme/settings), `.v2-panel`, `.v2-panel-head`, `.v2-panel-close`, `.v2-outline-item`, `.v2-outline-item.is-active`, `.v2-outline-level-1..6`, `.v2-search-input`, `.v2-search-count`, `.v2-search-actions`, `.v2-btn`, `.v2-settings-row`, `.v2-theme-grid`, `.v2-theme-card`, `.v2-theme-card.is-active`, `.v2-range`, `.v2-toast`, `.v2-flash`.
 Design: calm editorial reading; warm paper default; serif heading + readable sans body; generous spacing; responsive width `min(100%, var(--v2-width))`; centered article; no sticky. Top toolbar: 46px fixed pane-anchored bar with title + icon/labels + A−/A+, pane-width responsive. Inline math: no scrollbar unless `.is-wide` (real overflow > 6px). Use `content-visibility:auto; contain-intrinsic-size:auto 60px` on `.v2-block` with type-specific estimates (`heading` 56px, `code` 240px, `math` 96px, `table` 220px, `list` 120px, `blockquote` 120px, `hr` 40px).
 Must look good at 1440×900 and ~600px sidebar width; dark/sepia themes; reduced-motion support.
 
 ## Verification
 - `node scripts/check.mjs` (docs-check): parser unit checks on fixtures (block count, heading count, math/code placeholders, stats, findMatches), no forbidden imports (`MarkdownText`, `dsh-client-ui-primitives`), built bundle syntax, manifest, CSS guard (no `position: sticky` inside reader; content-visibility present).
+- Image checks: `resolveImageDestination` covers relative/parent/encoded/absolute/CJK paths, HTTP and `dsh-app://app/` bases, remote/data pass-through, and unresolved alt fallback; `parseDocument` checks context rewriting, context-aware cache separation, and pure-parser compatibility; static Reader wiring checks `useResource → absolutePath → imageContext`.
 - `bench-dev`: isolated DSH Web profile for v2 (not live 59723), Edge CDP; measure open time + native wheel (reuse patterns from D:\dsh_bas_work\team\wheel-out\scripts\bench-wheel.mjs; adapt selectors to data-v2-*), compare old B9B5 numbers; screenshots; verify 163 headings/194 KaTeX/40 code blocks, outline/search/theme/keyboard, streaming, doc switch, no page errors.
 - Acceptance: no crash/page errors; rapid + burst wheel rAF p99 < 16 ms (stretch), layouts during 5s wheel <= 8, DOM nodes well below old; outline/search/theme work; visual quality good.
 

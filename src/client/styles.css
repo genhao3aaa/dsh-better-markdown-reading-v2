@@ -1032,6 +1032,12 @@
 .v2-reader img:not([src]),
 .v2-reader img[src=""] { display: none; }
 
+.v2-image-fallback {
+  color: var(--v2-muted, #6b6257);
+  font-size: 0.9em;
+  line-height: 1.65;
+}
+
 .v2-block[data-v2-type="paragraph"] > p > img:only-child {
   display: block;
   margin: 0.45em auto;

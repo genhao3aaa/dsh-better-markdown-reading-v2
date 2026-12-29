@@ -224,9 +224,9 @@ function nowMs() {
   try { return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now() } catch (error) { return Date.now() }
 }
 
-function safeParse(source) {
+function safeParse(source, images) {
   try {
-    const parsed = typeof parseDocument === 'function' ? parseDocument(source) : null
+    const parsed = typeof parseDocument === 'function' ? parseDocument(source, images) : null
     return {
       blocks: parsed && Array.isArray(parsed.blocks) ? parsed.blocks : EMPTY_BLOCKS,
       headings: parsed && Array.isArray(parsed.headings) ? parsed.headings : EMPTY_HEADINGS,
@@ -588,6 +588,14 @@ export function Reader(props) {
   const docKey = resourceAddress
   const inputActions = props && props.inputActions ? props.inputActions : null
   const canQuote = Boolean(inputActions && typeof inputActions.insertQuote === 'function')
+  const resourceSnapshot = props && typeof props.useResource === 'function'
+    ? props.useResource(resourceAddress)
+    : null
+  const documentPath = resourceSnapshot && resourceSnapshot.value && typeof resourceSnapshot.value.absolutePath === 'string'
+    ? resourceSnapshot.value.absolutePath
+    : ''
+  const imageBaseUri = typeof document !== 'undefined' && typeof document.baseURI === 'string' ? document.baseURI : ''
+  const imageContext = useMemo(() => ({ baseUri: imageBaseUri, documentPath }), [imageBaseUri, documentPath])
 
   /* settings */
   const [settings, setSettings] = useState(loadSettings)
@@ -597,8 +605,8 @@ export function Reader(props) {
   const cssVars = useMemo(() => buildCssVars(settings), [settings])
 
   /* parsed document: lazy initial parse avoids an empty first paint */
-  const [doc, setDoc] = useState(() => ({ key: docKey, text, ...safeParse(text) }))
-  const lastParsedRef = useRef({ key: docKey, text })
+  const [doc, setDoc] = useState(() => ({ key: docKey, text, ...safeParse(text, imageContext) }))
+  const lastParsedRef = useRef({ key: docKey, text, imageBaseUri, documentPath })
   const lastCommitAtRef = useRef(nowMs())
   const ready = doc.key === docKey
   const blocks = ready ? doc.blocks : EMPTY_BLOCKS
@@ -1065,14 +1073,15 @@ export function Reader(props) {
   useLayoutEffect(() => {
     const previous = lastParsedRef.current
     const sameDoc = previous.key === docKey
-    if (sameDoc && previous.text === text) return undefined
+    const sameImages = previous.imageBaseUri === imageBaseUri && previous.documentPath === documentPath
+    if (sameDoc && previous.text === text && sameImages) return undefined
     const commit = () => {
-      const parsed = safeParse(text)
-      lastParsedRef.current = { key: docKey, text }
+      const parsed = safeParse(text, imageContext)
+      lastParsedRef.current = { key: docKey, text, imageBaseUri, documentPath }
       lastCommitAtRef.current = nowMs()
       setDoc({ key: docKey, text, ...parsed })
     }
-    if (!streaming || !sameDoc || previous.text === '') {
+    if (!streaming || !sameDoc || previous.text === '' || previous.text === text || !sameImages) {
       commit()
       return undefined
     }
@@ -1080,7 +1089,7 @@ export function Reader(props) {
     const delay = Math.max(0, Math.min(STREAM_DEBOUNCE_MS, STREAM_MAX_WAIT_MS - elapsed))
     const timer = window.setTimeout(commit, delay)
     return () => window.clearTimeout(timer)
-  }, [text, streaming, docKey])
+  }, [text, streaming, docKey, imageBaseUri, documentPath, imageContext])
 
   /* 2. measure this reader's own pane box. Portalled chrome gets the
         coordinates inline from scopeStyle, so split/floating readers each

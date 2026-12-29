@@ -908,6 +908,40 @@ await checkAsync('parser.js imports in Node and exports parseDocument + findMatc
   return 'parseDocument, findMatches'
 })
 
+let imageApi = null
+await checkAsync('images.js resolves local destinations through the authenticated file route', async () => {
+  const url = pathToFileURL(path.join(root, 'src/client/images.js')).href + '?check=' + Date.now()
+  imageApi = await import(url)
+  assert.equal(typeof imageApi.resolveImageDestination, 'function', 'resolveImageDestination must be exported')
+  const { resolveImageDestination } = imageApi
+  const httpBase = 'http://127.0.0.1:51187/'
+  const dir = 'D:\\Research_Work\\氨硼烷与ML\\氨硼烷五篇精读讲义\\'
+  const docPath = dir + '05_Cu-CAAC催化氨硼烷水解双核机理_NJC2026_讲义.md'
+  const expected = name => httpBase + 'api/file?path=' + encodeURIComponent(dir + name)
+
+  const relative = resolveImageDestination(httpBase, docPath, 'images/NJC2026_fig6.png')
+  assert.equal(relative.local, true)
+  assert.equal(relative.url, expected('images/NJC2026_fig6.png'))
+  assert.ok(relative.url.includes('%E6%B0%A8%E7%A1%BC%E7%83%B7'), 'CJK directory must be URL-encoded')
+
+  const desktop = resolveImageDestination('dsh-app://app/', docPath, 'images/NJC2026_fig6.png')
+  assert.equal(desktop.url, 'dsh-app://app/api/file?path=' + encodeURIComponent(dir + 'images/NJC2026_fig6.png'))
+
+  const encoded = resolveImageDestination(httpBase, docPath, 'images/my%20figure.png?raw=1#top')
+  assert.equal(encoded.url, expected('images/my figure.png'), 'decode once, strip query/fragment, re-encode')
+  const parent = resolveImageDestination(httpBase, docPath, '../shared/fig.png')
+  assert.equal(parent.url, expected('../shared/fig.png'))
+
+  const absolute = resolveImageDestination(httpBase, '', 'D:\\figures\\absolute.png')
+  assert.equal(absolute.url, httpBase + 'api/file?path=' + encodeURIComponent('D:\\figures\\absolute.png'))
+  assert.equal(resolveImageDestination(httpBase, docPath, 'https://example.org/a.png'), null)
+  assert.equal(resolveImageDestination(httpBase, docPath, 'data:image/png;base64,AAAA'), null)
+  assert.deepEqual(resolveImageDestination(httpBase, '', 'images/NJC2026_fig6.png'), { local: true })
+  assert.deepEqual(resolveImageDestination('about:blank', docPath, 'images/NJC2026_fig6.png'), { local: true })
+  assert.deepEqual(resolveImageDestination(httpBase, docPath, 'images/bad%zz.png'), { local: true })
+  return 'relative/parent/encoded/absolute/CJK paths; HTTP + dsh-app bases; remote/data untouched; unresolved fallback'
+})
+
 if (parserApi) {
   const { parseDocument, findMatches } = parserApi
   const ZERO_STATS = { words: 0, cjk: 0, units: 0, minutes: 0 }
@@ -1155,6 +1189,55 @@ if (parserApi) {
     assert.ok(last.html.includes('<code>inline code</code>'), 'inline code markup missing')
     assert.equal(last.text, 'Last paragraph with https://example.org/docs and inline code.')
     return 'gfm inline formatting, safe links, lazy images, escaped HTML'
+  })
+
+  check('images: parseDocument rewrites local sources with document context and preserves pure-parser output', () => {
+    const source = '![图2 原文 Fig. 6：TS7 与 TS7-a 的失真-相互作用分析](images/NJC2026_fig6.png)'
+    const httpBase = 'http://127.0.0.1:51187/'
+    const dir = 'D:\\Research_Work\\氨硼烷与ML\\氨硼烷五篇精读讲义\\'
+    const docPath = dir + '05_Cu-CAAC催化氨硼烷水解双核机理_NJC2026_讲义.md'
+
+    const pure = parseDocument(source)
+    assert.ok(pure.blocks[0].html.includes('src="images/NJC2026_fig6.png"'), 'pure parser keeps authored relative src')
+
+    const resolved = parseDocument(source, { baseUri: httpBase, documentPath: docPath })
+    const expected = httpBase + 'api/file?path=' + encodeURIComponent(dir + 'images/NJC2026_fig6.png')
+    const html = resolved.blocks[0].html
+    assert.ok(html.includes('src="' + expected + '"'), 'resolved local image src missing')
+    assert.ok(html.includes('alt="图2 原文 Fig. 6：TS7 与 TS7-a 的失真-相互作用分析"'), 'image alt text missing')
+    assert.ok(html.includes('loading="lazy"') && html.includes('decoding="async"'), 'resolved images stay lazy + async')
+    assert.ok(!html.includes('v2-image-fallback'), 'resolved image must not render fallback alt')
+    assert.equal(resolved.blocks[0].text, '图2 原文 Fig. 6：TS7 与 TS7-a 的失真-相互作用分析')
+    assert.strictEqual(parseDocument(source, { baseUri: httpBase, documentPath: docPath }), resolved, 'resolved parse should hit the context-aware cache')
+    return 'relative images rewrite to /api/file; lazy/alt preserved; pure parser unchanged'
+  })
+
+  check('images: unresolved local images degrade to alt text; remote images stay direct', () => {
+    const pending = parseDocument('![图2 原文 Fig. 6](images/NJC2026_fig6.png)', {
+      baseUri: 'http://127.0.0.1:51187/', documentPath: '',
+    })
+    assert.ok(pending.blocks[0].html.includes('<span class="v2-image-fallback">图2 原文 Fig. 6</span>'), 'unresolved local image should show alt text')
+    assert.ok(!pending.blocks[0].html.includes('<img'), 'unresolved local image should not emit a broken img')
+
+    const remote = parseDocument('![remote](https://example.org/figure.png)', {
+      baseUri: 'http://127.0.0.1:51187/', documentPath: 'D:\\Lectures\\doc.md',
+    })
+    assert.ok(remote.blocks[0].html.includes('src="https://example.org/figure.png"'), 'remote HTTPS image src must stay direct')
+    assert.ok(!remote.blocks[0].html.includes('v2-image-fallback'), 'remote image must not fall back')
+    return 'pending local -> alt span; https untouched'
+  })
+
+  check('images: cache key separates identical text from different document directories', () => {
+    const source = '![shared figure](images/figure.png)'
+    const base = 'http://127.0.0.1:51187/'
+    const a = parseDocument(source, { baseUri: base, documentPath: 'D:\\Lectures\\A\\a.md' })
+    assert.strictEqual(parseDocument(source, { baseUri: base, documentPath: 'D:\\Lectures\\A\\a.md' }), a, 'same context should hit the cache')
+    const b = parseDocument(source, { baseUri: base, documentPath: 'D:\\Lectures\\B\\b.md' })
+    assert.ok(a.blocks[0].html.includes(encodeURIComponent('D:\\Lectures\\A\\images/figure.png')), 'A must resolve beside A')
+    assert.ok(b.blocks[0].html.includes(encodeURIComponent('D:\\Lectures\\B\\images/figure.png')), 'B must resolve beside B')
+    assert.ok(!b.blocks[0].html.includes(encodeURIComponent('D:\\Lectures\\A\\images/figure.png')), 'B must not reuse A cache entry')
+    assert.notStrictEqual(a, b)
+    return 'same text, different directories -> distinct resolved HTML'
   })
 
   check('frontmatter is stripped only at the start of the document', () => {
@@ -1441,6 +1524,15 @@ check('Reader.jsx exports Reader and renders the documented skeleton + block att
   assert.match(readerSrc, /const BlockList = React\.memo/)
   assert.match(readerSrc, /getScroller[\s\S]{0,160}data-textpreview-body/)
   return 'skeleton, 3 block data attributes, memoized BlockList, scroller discovery'
+})
+
+check('local images resolve from the file resource absolutePath and reparse when metadata arrives', () => {
+  assert.match(readerSrc, /props\.useResource\s*\(\s*resourceAddress\s*\)/, 'Reader must read the file resource')
+  assert.match(readerSrc, /\.value[\s\S]{0,80}absolutePath/, 'Reader must read absolutePath from the resource value')
+  assert.match(readerSrc, /safeParse\s*\(text,\s*imageContext\)/, 'Reader must pass image context into parser')
+  assert.match(readerSrc, /previous\.imageBaseUri\s*===\s*imageBaseUri\s*&&\s*previous\.documentPath\s*===\s*documentPath/, 'parse cache must include image context')
+  assert.match(readerSrc, /!streaming\s*\|\|\s*!sameDoc\s*\|\|\s*previous\.text\s*===\s*''\s*\|\|\s*previous\.text\s*===\s*text\s*\|\|\s*!sameImages/, 'metadata arrival must commit without streaming debounce')
+  return 'useResource -> absolutePath -> imageContext -> safeParse; metadata arrival reparses immediately'
 })
 
 check('all persistent chrome is portalled under document.body and fixed', () => {

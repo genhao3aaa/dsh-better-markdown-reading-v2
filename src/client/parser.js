@@ -16,6 +16,7 @@
  */
 
 import MarkdownIt from 'markdown-it'
+import { resolveImageDestination } from './images.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Small, allocation-light helpers
@@ -579,9 +580,25 @@ md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
 }
 
 // Images are lazy + async-decoded (large docs should never block first paint).
+// When the Reader supplies the source document's path, local destinations are
+// rewritten to the host's authenticated file route. Until that metadata arrives
+// (or when the transport cannot serve files) a local image renders its alt text
+// instead of a broken image icon; remote/data images keep their authored src.
 const defaultImage = md.renderer.rules.image
 md.renderer.rules.image = function (tokens, idx, options, env, self) {
   const token = tokens[idx]
+  if (env && typeof env.resolveImage === 'function') {
+    const resolved = env.resolveImage(token.attrGet('src') || '')
+    if (resolved && resolved.local) {
+      if (resolved.url) {
+        token.attrSet('src', resolved.url)
+      } else {
+        const alt = self.renderInlineAsText(token.children || [], options, env)
+        const label = alt || token.attrGet('src') || ''
+        return '<span class="v2-image-fallback">' + escapeHtml(label) + '</span>'
+      }
+    }
+  }
   token.attrSet('loading', 'lazy')
   token.attrSet('decoding', 'async')
   return defaultImage(tokens, idx, options, env, self)
@@ -708,11 +725,15 @@ function emptyDocument() {
 }
 
 /** Core parse: may throw on truly unexpected input; parseDocument() guards it. */
-function parseUnsafe(source) {
+function parseUnsafe(source, images) {
   const src = stripFrontmatter(source)
   if (!src || src.trim() === '') return emptyDocument()
 
-  const env = {}
+  const env = images
+    ? {
+        resolveImage: destination => resolveImageDestination(images.baseUri, images.documentPath, destination),
+      }
+    : {}
   const tokens = md.parse(src, env)
   const blocks = []
   const headings = []
@@ -812,24 +833,32 @@ function fallbackParse(source) {
 
 // One-entry cache: repeated parses of the identical text (e.g. a settled
 // streaming doc re-rendered) return the previous result without reparsing.
-let lastText = null
+let lastCacheKey = null
 let lastResult = null
 
 /**
  * Parse a Markdown document into top-level blocks, outline headings and stats.
  * @param {string} text
+ * @param {{ baseUri?: string, documentPath?: string }} [images]
+ *   Optional document context for resolving local image destinations. Without
+ *   it, authored image sources are left untouched (the pure-parser behaviour).
  * @returns {{ blocks: Array<{id:string,index:number,type:string,html:string,text:string,level?:number,lang?:string}>, headings: Array<{id:string,level:number,text:string,blockIndex:number}>, stats: {words:number,cjk:number,units:number,minutes:number} }}
  */
-export function parseDocument(text) {
+export function parseDocument(text, images) {
   const source = typeof text === 'string' ? text : text == null ? '' : String(text)
-  if (source === lastText && lastResult !== null) return lastResult
+  const baseUri = images && typeof images.baseUri === 'string' ? images.baseUri : ''
+  const documentPath = images && typeof images.documentPath === 'string' ? images.documentPath : ''
+  // The same Markdown text in two directories resolves relative images
+  // differently, so the cache key includes the image base and document path.
+  const cacheKey = (images ? '1' : '0') + '\0' + baseUri + '\0' + documentPath + '\0' + source
+  if (cacheKey === lastCacheKey && lastResult !== null) return lastResult
   let result
   try {
-    result = parseUnsafe(source)
+    result = parseUnsafe(source, images ? { baseUri, documentPath } : null)
   } catch (error) {
     result = fallbackParse(source)
   }
-  lastText = source
+  lastCacheKey = cacheKey
   lastResult = result
   return result
 }
@@ -904,4 +933,3 @@ export function findMatches(blocks, query) {
 
 // Internal helpers exported for tests / hydration introspection (not part of the public contract).
 export const __internals = { escapeHtml, escapeAttr, stripFrontmatter, normalizeLang, computeStats }
-
