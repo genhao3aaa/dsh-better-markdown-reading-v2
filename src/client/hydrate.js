@@ -281,6 +281,31 @@ function hydrateCodeBlock(pre, block) {
 const HYDRATED_ATTR = 'data-v2-hydrated'
 
 /**
+ * Typeset every inert math placeholder inside `root` (a block wrapper or the
+ * outline panel's nav). Idempotent and guarded; returns how many nodes changed.
+ * Used by the outline, whose headings live outside `.v2-reader` and therefore
+ * never pass through the article IntersectionObserver queue.
+ * @param {Element} root container whose `.v2-math-inline`/`.v2-math-block` descendants need typesetting
+ * @returns {number} number of math placeholders hydrated in this call
+ */
+export function hydrateMath(root) {
+  if (!root || root.nodeType !== 1) return 0
+  try { ensureVendorCss() } catch (_) {}
+  let nodes = null
+  try { nodes = root.querySelectorAll('.v2-math-block, .v2-math-inline') } catch (_) { nodes = null }
+  if (!nodes) return 0
+  let changed = 0
+  for (let i = 0; i < nodes.length; i++) {
+    try {
+      if (nodes[i].classList.contains('is-hydrated')) continue
+      hydrateMathNode(nodes[i])
+      changed += 1
+    } catch (_) { /* a formula must never break its container */ }
+  }
+  return changed
+}
+
+/**
  * True once hydrateBlock() has completed for this wrapper. Also tolerates
  * React replacing the wrapper's innerHTML: if unhydrated math/code nodes are
  * present again, the block is reported as not hydrated so Reader re-observes it.
@@ -307,15 +332,7 @@ export function hydrateBlock(el, block) {
   if (!el || el.nodeType !== 1) return false
   try {
     if (isBlockHydrated(el)) return true
-    try { ensureVendorCss() } catch (_) {}
-
-    let mathNodes = null
-    try { mathNodes = el.querySelectorAll('.v2-math-block, .v2-math-inline') } catch (_) { mathNodes = null }
-    if (mathNodes) {
-      for (let i = 0; i < mathNodes.length; i++) {
-        try { hydrateMathNode(mathNodes[i]) } catch (_) {}
-      }
-    }
+    hydrateMath(el)
 
     let codeNodes = null
     try { codeNodes = el.querySelectorAll('pre.v2-code') } catch (_) { codeNodes = null }
@@ -333,7 +350,7 @@ export function hydrateBlock(el, block) {
   }
 }
 
-export default { hydrateBlock, isBlockHydrated }
+export default { hydrateBlock, hydrateMath, isBlockHydrated }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Inline math fit: opt-in scrollbars

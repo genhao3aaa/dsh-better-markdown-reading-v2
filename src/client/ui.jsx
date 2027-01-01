@@ -10,6 +10,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CONTENT_WIDTH, FONT_SIZE, FONTS, LINE_HEIGHT, THEMES, getTheme } from './settings.js'
+import { hydrateMath } from './hydrate.js'
 import {
   IconArrowDown, IconArrowUp, IconCheck, IconClose, IconMoon, IconOutline, IconQuote, IconReset,
   IconSearch, IconSliders, IconSun,
@@ -223,6 +224,13 @@ export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme, 
     else if (itemRect.bottom > listRect.bottom - 10) list.scrollTop += (itemRect.bottom - listRect.bottom + 10)
   }, [activeId, items.length])
 
+  // Outline items are a body portal (outside .v2-reader), so the article
+  // observer never reaches their formula placeholders. Typeset them whenever
+  // the panel opens or the parsed headings change; calls are idempotent.
+  useEffect(() => {
+    hydrateMath(listRef.current)
+  }, [items])
+
   return portal(
     <aside
       ref={panelRef}
@@ -267,7 +275,9 @@ export function OutlinePanel({ headings, activeId, onSelect, onClose, t, theme, 
               title={heading.text || undefined}
               onClick={() => onSelect(heading)}
             >
-              {heading.text || heading.id}
+              {heading.html ? (
+                <span className="v2-outline-label" dangerouslySetInnerHTML={{ __html: heading.html }} />
+              ) : (heading.text || heading.id)}
             </button>
           )
         })}

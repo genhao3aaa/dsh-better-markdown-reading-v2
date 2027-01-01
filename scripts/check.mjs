@@ -1033,8 +1033,8 @@ if (parserApi) {
       assert.equal(inlineDoc.blocks[i].id, 'v2-b-' + i, 'block id ' + i)
     }
     assert.deepEqual(inlineDoc.headings, [
-      { id: 'v2-h-0', level: 1, text: 'Title one with x^2 and code', blockIndex: 0 },
-      { id: 'v2-h-1', level: 2, text: 'Second Heading', blockIndex: 3 },
+      { id: 'v2-h-0', level: 1, text: 'Title one with x^2 and code', html: 'Title one with <span class="v2-math-inline" data-v2-tex="x^2"></span> and code', blockIndex: 0 },
+      { id: 'v2-h-1', level: 2, text: 'Second Heading', html: 'Second Heading', blockIndex: 3 },
     ])
     assert.match(inlineDoc.blocks[0].html, /^<h1 id="v2-h-0">Title <em>one<\/em> with <span class="v2-math-inline" data-v2-tex="x\^2"><\/span> and <code>code<\/code><\/h1>/)
     assert.match(inlineDoc.blocks[3].html, /^<h2 id="v2-h-1">Second Heading<\/h2>/)
@@ -1065,6 +1065,28 @@ if (parserApi) {
     assert.ok(inlineDoc.blocks[8].html.includes('<span class="v2-math-inline" data-v2-tex="y"></span>'), 'inline math inside blockquote')
     assert.ok(!inlineDoc.blocks[1].html.includes('katex'), 'math must not be typeset at parse time')
     return 'block math + inline math placeholders; TeX in block.text'
+  })
+
+  check('outline formulas: headings keep inert TeX placeholders while plain text stays searchable', () => {
+    const doc = parseDocument([
+      '## 4.4 \\(\\mathrm{pH}_{1/2}\\) 与 **选择性** 萃取',
+      '',
+      '### A & <b>B</b> $x<y$',
+      '',
+      '## Plain heading',
+    ].join('\n'))
+    const formula = doc.headings[0]
+    assert.equal(formula.text, '4.4 \\mathrm{pH}_{1/2} 与 选择性 萃取', 'heading.text keeps raw TeX and flattened prose')
+    assert.equal(formula.html, '4.4 <span class="v2-math-inline" data-v2-tex="\\mathrm{pH}_{1/2}"></span> 与 选择性 萃取', 'heading.html keeps a math placeholder and flattens emphasis')
+    assert.ok(!/<em>|<strong>/.test(formula.html), 'outline HTML must not nest formatting markup inside the item button')
+    assert.ok(!/katex/.test(formula.html), 'heading HTML must stay inert until the panel opens')
+    const escaped = doc.headings[1]
+    assert.equal(escaped.html, 'A &amp; &lt;b&gt;B&lt;/b&gt; <span class="v2-math-inline" data-v2-tex="x&lt;y"></span>', 'raw HTML is escaped and TeX attribute is escaped')
+    assert.equal(doc.headings[2].html, 'Plain heading')
+    const block = doc.blocks[0]
+    assert.match(block.html, /<span class="v2-math-inline" data-v2-tex="\\mathrm\{pH\}_\{1\/2\}"><\/span>/, 'article heading keeps its live placeholder')
+    assert.ok(!doc.headings.some(h => h.text.includes('$')), 'plain heading text must not keep delimiters')
+    return 'heading.html holds escaped prose + inert placeholders; no formatting wrappers, no eager KaTeX'
   })
 
   check('math delimiters: attribute escaping, prices, escaped dollars and inline $$...$$', () => {
@@ -1730,6 +1752,11 @@ check('selection quote hands reader text to the host composer via inputActions.i
   assert.match(readerSrc, /blocksEl\.contains\(range\.startContainer\)/, 'selection start must be inside this reader blocks')
   assert.match(readerSrc, /blocksEl\.contains\(range\.endContainer\)/, 'selection end must be inside this reader blocks')
   assert.match(readerSrc, /startEl\.closest\('button, \.v2-copy, \.v2-code-lang'\)/, 'selection starting on code/buttons must be ignored')
+  assert.match(readerSrc, /const QUOTE_MATH_SELECTOR = '\.v2-math-inline, \.v2-math-block'/, 'quote selection must locate formula placeholders')
+  assert.match(readerSrc, /math\.getAttribute\('data-v2-tex'\)/, 'quoted formulas must read the original TeX attribute')
+  assert.match(readerSrc, /math\.textContent = formatQuotedMath\(tex, display\)/, 'cloned math placeholders must be replaced by TeX before Range#toString')
+  assert.match(readerSrc, /rangeTextWithQuotedMath\(partRange, block\)/, 'per-block selection must use the math-aware serializer')
+  assert.match(readerSrc, /function widenMathBoundary/, 'partial formula selections must widen to the whole placeholder')
   assert.match(readerSrc, /inputActions\.insertQuote\(found\.text\)/, 'quote must call the host insertQuote API')
   assert.match(readerSrc, /showToast\(T\('quote\.failed'\)\)/, 'failed quote insertion must preserve selection and report failure')
   assert.match(readerSrc, /selection\.removeAllRanges\(\)/, 'successful quote must clear the reader selection')
@@ -1744,6 +1771,16 @@ check('selection quote hands reader text to the host composer via inputActions.i
   assert.match(cssSource, /\.v2-quote-action\s*\{[^}]*z-index:\s*var\(--v2-z-quote\)/, 'quote pill z-index must use the host-safe token')
   assert.ok(!/data-composer|execCommand\s*\(\s*['"]insertText/.test(readerSrc + uiSrc), 'quote insertion must not write or emulate input into composer DOM')
   return 'live reader selection -> .v2-quote-action -> inputActions.insertQuote(text); draft/undo/formatting handled by host QuoteNode'
+})
+
+check('outline panel renders formula placeholders and hydrates them outside the article observer', () => {
+  assert.match(uiSrc, /import \{ hydrateMath \} from '\.\/hydrate\.js'/, 'ui.jsx must import the outline math hydrator')
+  assert.match(uiSrc, /hydrateMath\(listRef\.current\)/, 'opening/updating the outline must hydrate its formulas')
+  assert.match(uiSrc, /dangerouslySetInnerHTML=\{\{ __html: heading\.html \}\}/, 'outline item must render the parser\'s escaped heading HTML')
+  assert.match(uiSrc, /heading\.html \?/, 'outline must keep a plain-text fallback for legacy heading objects')
+  assert.match(cssSource, /\.v2-panel-outline \.v2-outline-item \.v2-math-inline\s*\{/, 'portalled outline formulas need panel-local layout CSS')
+  assert.match(cssSource, /\.v2-panel-outline \.v2-outline-item \.v2-math-inline \.katex\s*\{/, 'outline KaTeX sizing must match the panel typography')
+  return 'headings[].html -> OutlinePanel -> hydrateMath(nav); fixed portal CSS mirrors inline math sizing'
 })
 
 check('scroll path is passive scroll -> one rAF -> direct transform; no setState per frame', () => {
@@ -1796,10 +1833,13 @@ await checkAsync('hydrate.js imports in Node and pure guards are safe on non-DOM
   const hydrateApi = await import(url)
   assert.equal(typeof hydrateApi.hydrateBlock, 'function')
   assert.equal(typeof hydrateApi.isBlockHydrated, 'function')
+  assert.equal(typeof hydrateApi.hydrateMath, 'function')
   assert.equal(hydrateApi.isBlockHydrated(null), false)
   assert.equal(hydrateApi.isBlockHydrated({}), false)
   assert.equal(hydrateApi.hydrateBlock(null), false)
-  return 'hydrateBlock(null) false, isBlockHydrated(null/{}) false'
+  assert.equal(hydrateApi.hydrateMath(null), 0)
+  assert.equal(hydrateApi.hydrateMath({}), 0)
+  return 'hydrateBlock(null) false, isBlockHydrated(null/{}) false, hydrateMath(null/{}) 0'
 })
 
 await checkAsync('hydrate math compatibility: mhchem \\ce/\\pu and tolerant repair', async () => {

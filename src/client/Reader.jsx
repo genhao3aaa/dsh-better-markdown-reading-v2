@@ -335,6 +335,110 @@ function normalizeSelectionText(raw) {
   return /\S/.test(text) ? text : ''
 }
 
+const QUOTE_MATH_SELECTOR = '.v2-math-inline, .v2-math-block'
+
+/**
+ * Re-emit one inert formula placeholder as the TeX dialect the host chat
+ * parser understands: `$…$` inline and `$$…$$` display (multiline display
+ * delimiters sit on their own lines, matching DSH's own range-to-Markdown).
+ */
+function formatQuotedMath(tex, display) {
+  const raw = String(tex == null ? '' : tex).trim()
+  if (!raw) return ''
+  if (display) {
+    // Display formulas are visually blocks even when the source nests them in
+    // a list item. Newlines keep them standalone after blockquote formatting;
+    // normalizeSelectionText trims the padding when this is a top-level math block.
+    const body = raw.includes('\n') ? '$$\n' + raw + '\n$$' : '$$' + raw + '$$'
+    return '\n\n' + body + '\n\n'
+  }
+  return '$' + raw + '$'
+}
+
+/** Child-index path from `root` to `node`, used to mirror a Range into a clone. */
+function nodePathFromRoot(root, node) {
+  const path = []
+  let current = node
+  while (current && current !== root) {
+    const parent = current.parentNode
+    if (!parent) return null
+    const index = Array.prototype.indexOf.call(parent.childNodes, current)
+    if (index < 0) return null
+    path.unshift(index)
+    current = parent
+  }
+  return current === root ? path : null
+}
+
+function nodeAtPath(root, path) {
+  let current = root
+  for (let i = 0; i < path.length; i++) {
+    const next = current.childNodes[path[i]]
+    if (!next) return null
+    current = next
+  }
+  return current
+}
+
+/**
+ * A formula is atomic in the quote: if either range endpoint sits inside the
+ * rendered KaTeX DOM, widen that edge to include the whole placeholder rather
+ * than slicing glyphs out of its typeset layout.
+ */
+function widenMathBoundary(block, range, edge) {
+  const node = edge === 'start' ? range.startContainer : range.endContainer
+  const offset = edge === 'start' ? range.startOffset : range.endOffset
+  // Cross-block selections use setStartBefore/setEndAfter, whose boundary lies
+  // on the `.v2-blocks` container rather than inside this block. Treat such an
+  // edge as the whole block so the clone range still starts/ends inside it.
+  if (node !== block && !(node && block.contains(node))) {
+    return { container: block, offset: edge === 'start' ? 0 : block.childNodes.length }
+  }
+  const element = node && node.nodeType === 1 ? node : node && node.parentElement
+  const math = element && typeof element.closest === 'function' ? element.closest(QUOTE_MATH_SELECTOR) : null
+  if (!math || !block.contains(math)) return { container: node, offset }
+  const parent = math.parentNode
+  const index = Array.prototype.indexOf.call(parent.childNodes, math)
+  return { container: parent, offset: edge === 'start' ? index : index + 1 }
+}
+
+/**
+ * Serialize one block's selected range with formulas restored to their original
+ * `data-v2-tex` source. The block is cloned in memory and the Range is mirrored
+ * onto the clone, so browser-native line breaks around lists/tables/cells stay
+ * identical while cloned math placeholders are swapped for TeX text. Returns
+ * null when mirroring fails (caller falls back to the plain DOM rendering).
+ */
+function rangeTextWithQuotedMath(range, block) {
+  try {
+    const start = widenMathBoundary(block, range, 'start')
+    const end = widenMathBoundary(block, range, 'end')
+    const startPath = nodePathFromRoot(block, start.container)
+    const endPath = nodePathFromRoot(block, end.container)
+    if (!startPath || !endPath) return null
+    const clone = block.cloneNode(true)
+    const cloneStart = nodeAtPath(clone, startPath)
+    const cloneEnd = nodeAtPath(clone, endPath)
+    if (!cloneStart || !cloneEnd) return null
+    const cloneRange = document.createRange()
+    cloneRange.setStart(cloneStart, start.offset)
+    cloneRange.setEnd(cloneEnd, end.offset)
+    const mathNodes = clone.querySelectorAll(QUOTE_MATH_SELECTOR)
+    for (let i = 0; i < mathNodes.length; i++) {
+      const math = mathNodes[i]
+      const tex = math.getAttribute('data-v2-tex')
+      if (typeof tex !== 'string' || !tex.trim()) continue
+      const display = math.classList.contains('v2-math-block')
+        || math.classList.contains('v2-math-display')
+        || math.getAttribute('data-v2-display') === '1'
+      math.textContent = formatQuotedMath(tex, display)
+    }
+    return cloneRange.toString()
+  } catch (error) {
+    return null
+  }
+}
+
 function rectBox(rect) {
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
 }
@@ -369,7 +473,9 @@ function extractSelectionText(range, blocksEl, startEl, endEl) {
       else partRange.setStartBefore(block)
       if (index === endIndex) partRange.setEnd(range.endContainer, range.endOffset)
       else partRange.setEndAfter(block)
-      const cleaned = normalizeSelectionText(partRange.toString())
+      const hasMath = Boolean(block.querySelector(QUOTE_MATH_SELECTOR))
+      const withMath = hasMath ? rangeTextWithQuotedMath(partRange, block) : null
+      const cleaned = normalizeSelectionText(withMath === null ? partRange.toString() : withMath)
       if (cleaned) parts.push(cleaned)
     }
     return parts.join('\n\n')

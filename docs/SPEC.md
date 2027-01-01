@@ -1,4 +1,4 @@
-# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.7, 2026-12-29)
+# Better Markdown Reading v2 — build spec (2026-12-24; rev 2.0.8, 2027-01-01)
 
 From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) is archived; do not copy its React state machine / sticky toolbar / host MarkdownText.
 
@@ -26,7 +26,7 @@ From-scratch DSH Web client plugin, in `D:\dsh_reading_v2`. Old plugin (v1.0.1) 
 ```js
 export function parseDocument(text, images?) -> {
   blocks: [{ id, index, type, html, text, level?, lang? }],
-  headings: [{ id, level, text, blockIndex }],
+  headings: [{ id, level, text, html, blockIndex }],
   stats: { words, cjk, units, minutes },
 }
 export function findMatches(blocks, query) -> [{ blockIndex, start, end, text }]  // case-insensitive; plain block text
@@ -35,6 +35,7 @@ export function findMatches(blocks, query) -> [{ blockIndex, start, end, text }]
 - `blocks` = top-level markdown blocks (heading/paragraph/code/blockquote/list/table/math/hr/anchor/other). `html` is rendered HTML for the block. `id` = `v2-b-${index}`. Heading DOM id = `v2-h-${headingIndex}` (put on the h1..h6 in html; heading object id equals that). `text` = plain searchable text (anchor ids are not searchable).
 - Code fence: html is `<pre class="v2-code" data-v2-lang="js"><code class="v2-code-raw">escaped code</code></pre>` (no highlight yet); set block.lang + block.text = raw code.
 - Math placeholders: block math `<div class="v2-math-block" data-v2-tex="escaped"></div>`; inline math `<span class="v2-math-inline" data-v2-tex="escaped"></span>`. `text` includes raw TeX.
+- Outline heading HTML: `headings[].html` flattens markdown emphasis / code / links to escaped prose (so outline buttons never nest links) and keeps math as the same inert `v2-math-inline` / `v2-math-display` placeholders as the article. It contains no KaTeX DOM at parse time; `OutlinePanel` typesets it through `hydrateMath()` when the panel opens.
 - Other markdown-it output: html:false, linkify:true, typographer:false, breaks:false; GFM tables + strikethrough built in; add simple task-list checkboxes; external/non-hash links get `target="_blank" rel="noreferrer noopener"`; images `loading="lazy" decoding="async"`. Local-image rewriting uses `src/client/images.js` (`resolveImageDestination` / `fileMediaUrl`); URLs match the host preview's authenticated `/api/file` route on both HTTP(S) and `dsh-app://app/` bases.
 - Anchor handling: an inline rule recognizes only an empty pure `<a id="…"></a>` / `<a name="…"></a>` (also both attributes, single quotes, uppercase, whitespace inside, or self-closing) with no other attributes. Standalone pure-anchor lines are isolated into their own paragraph even directly after a list; anchor-only paragraphs become `type: "anchor"` blocks with zero height, `text: ""` and HTML `<span class="v2-anchor" id="…" data-v2-anchor="1" aria-hidden="true"></span>` (multiple anchors concatenate). Anchors inside headings/paragraphs use the same span and are omitted from `text`/stats. Any other raw HTML (`href`, events, style, non-empty `<a>`, `<script>`, malformed/unsafe ids) stays escaped text; inline/fenced code stays literal. Hash-only links (`#…` and bare `#`) get `data-v2-anchor-link="<decoded id>"` (empty for bare `#`) and no `target="_blank"`; external/relative file links keep `target="_blank" rel="noreferrer noopener"`.
 - Empty/whitespace doc: blocks=[], headings=[], stats zeros.
@@ -42,6 +43,7 @@ export function findMatches(blocks, query) -> [{ blockIndex, start, end, text }]
 ### hydrate.js
 ```js
 export function hydrateBlock(el, block)   // el = block wrapper; idempotent; hydrates math (katex.render) + code highlight (highlight.js core) inside el
+export function hydrateMath(root) -> number   // hydrates inert math placeholders inside a container (used by the outline portal); idempotent, guarded, returns count
 export function isBlockHydrated(el) -> boolean
 ```
 - Use `katex` pinned to **0.18.7** — the version whose CSS the DSH host page loads (0.16 HTML against 0.18 host CSS renders scripts at 1em). Do not bundle KaTeX CSS fonts; host page supplies the matching stylesheet. Re-check the pin whenever the host upgrades. Inline math defaults to `overflow-x: visible`; add `.is-wide` only after batched rAF measurement when `scrollWidth - clientWidth > 6px`. Export `refreshMathFit(root)` and call it after pane/font/width changes. Use `highlight.js/lib/core` with registered common languages (js, ts, python, json, bash/shell, html/xml, css, markdown, cpp, c, java, go, rust, sql, yaml, diff); unknown lang -> plain. Add a copy button to hydrated code blocks (`<button class="v2-copy" ...>Copy</button>`) that copies raw code text via navigator.clipboard; click feedback via class `is-copied`.
@@ -80,7 +82,7 @@ export function QuoteAction({ anchor, onQuote, t, theme, instanceId, chromeStyle
 - Search: matches = findMatches(blocks, query); current index; on next/prev scroll to block (getBoundingClientRect relative to scroller; add 24px margin) + add flash class to block for 1.2s; no text-range highlight required in v1.
 - Outline jump: scroll to block element offset with `scroller.scrollTo({top, behavior: reduced ? "auto" : "smooth"})`.
 - Settings persisted via settings.js; theme quick-toggle cycles themes; `Ctrl/Cmd+F` opens search and focuses input; Escape closes panel; `/` opens search only when not typing. With several mounted readers (split right sidebar / floating previews), keyboard shortcuts and Escape are handled only by the active or target-owning instance, and focus restoration targets that instance's own toolbar button.
-- Selection quote: Reader receives the session-standard `inputActions`; when a non-empty selection has both endpoints inside this reader's `.v2-blocks`, show a fixed `QuoteAction` pill near the selection and, on click, re-read the live selection and call `inputActions.insertQuote(text)` (feature-detect). Never write composer DOM; success clears the selection and hides the pill, failure keeps both and shows a toast. Position and theme follow the same instance scope; hide on collapse, scroll, resize, Escape, outside click, empty doc and doc switch.
+- Selection quote: Reader receives the session-standard `inputActions`; when a non-empty selection has both endpoints inside this reader's `.v2-blocks`, show a fixed `QuoteAction` pill near the selection and, on click, re-read the live selection and call `inputActions.insertQuote(text)` (feature-detect). Never write composer DOM; success clears the selection and hides the pill, failure keeps both and shows a toast. Position and theme follow the same instance scope; hide on collapse, scroll, resize, Escape, outside click, empty doc and doc switch. Quote text keeps visible prose / line breaks / code indentation, but replaces each touched math placeholder with its `data-v2-tex` source as `$…$` inline or standalone `$$…$$` display TeX (multiline display uses `$$` on its own lines); a range edge inside a hydrated formula widens to the whole formula, and cross-block boundaries are normalized to the cloned block before `Range#toString`.
 - Pane geometry/visibility: measure the reader's own `[data-textpreview-body]` box and treat `visibility:hidden`, `inert`/`aria-hidden` ancestors and off-screen rects as hidden (no chrome, no active shortcut ownership). Re-measure on ResizeObserver, window resize, IntersectionObserver and ancestor attribute mutations, with a bounded rAF follow window for position-only host transitions; yield keyboard shortcuts to open host overlays (`[aria-modal="true"]`, menus, shortcut modal, inert root).
 - Streaming: debounce parse 160ms; when text is settled parse immediately. Keep previous blocks during reparse to avoid blank flicker. Cancel timers on unmount/doc change.
 - Empty text: show empty state `.v2-empty` ("No content / 暂无内容").

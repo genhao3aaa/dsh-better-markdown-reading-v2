@@ -823,6 +823,48 @@ function inlineToText(token, opts) {
   return out
 }
 
+/**
+ * Render a heading's inline tokens for the outline panel: formatting is
+ * flattened to escaped text (so outline items stay plain buttons, never nested
+ * links), while formulas stay as the same inert placeholders used in the
+ * article and are typeset by hydrateMath() when the panel opens.
+ */
+function inlineToOutlineHtml(token) {
+  const children = token && token.children
+  if (!children || children.length === 0) return ''
+  let out = ''
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]
+    switch (c.type) {
+      case 'text':
+      case 'text_special':
+      case 'code_inline':
+        out += escapeHtml(c.content)
+        break
+      case 'math_inline':
+        out += '<span class="v2-math-inline" data-v2-tex="' + escapeAttr(c.content) + '"></span>'
+        break
+      case 'math_inline_display':
+        out += '<span class="v2-math-inline v2-math-display" data-v2-display="1" data-v2-tex="' + escapeAttr(c.content) + '"></span>'
+        break
+      case 'image':
+      case 'html_inline':
+        out += escapeHtml(c.content || '')
+        break
+      case 'softbreak':
+      case 'hardbreak':
+        out += ' '
+        break
+      case 'emoji':
+        out += escapeHtml(c.content || '')
+        break
+      default:
+        break
+    }
+  }
+  return out
+}
+
 /** Walk a token range and join inline text (plus raw code/TeX unless skipped). */
 function collectText(tokens, start, end, opts) {
   let out = ''
@@ -952,9 +994,10 @@ function parseUnsafe(source, images) {
       const headingText = inlineToken
         ? collapseWhitespace(inlineToText(inlineToken, { skipMath: false, skipMedia: false, flatten: true }))
         : ''
+      const headingHtml = inlineToken ? inlineToOutlineHtml(inlineToken) : ''
       const headingId = 'v2-h-' + headings.length
       first.attrSet('id', headingId)
-      headings.push({ id: headingId, level, text: headingText, blockIndex: index })
+      headings.push({ id: headingId, level, text: headingText, html: headingHtml, blockIndex: index })
       text = headingText
       html = md.renderer.render(tokens.slice(i, j + 1), options, env)
       if (inlineToken) {
@@ -1023,7 +1066,7 @@ let lastResult = null
  * @param {{ baseUri?: string, documentPath?: string }} [images]
  *   Optional document context for resolving local image destinations. Without
  *   it, authored image sources are left untouched (the pure-parser behaviour).
- * @returns {{ blocks: Array<{id:string,index:number,type:string,html:string,text:string,level?:number,lang?:string}>, headings: Array<{id:string,level:number,text:string,blockIndex:number}>, stats: {words:number,cjk:number,units:number,minutes:number} }}
+ * @returns {{ blocks: Array<{id:string,index:number,type:string,html:string,text:string,level?:number,lang?:string}>, headings: Array<{id:string,level:number,text:string,html:string,blockIndex:number}>, stats: {words:number,cjk:number,units:number,minutes:number} }}
  */
 export function parseDocument(text, images) {
   const source = typeof text === 'string' ? text : text == null ? '' : String(text)

@@ -1,6 +1,6 @@
 # Better Markdown Reading v2 — architecture & design notes
 
-> Status: 2.0.7 (pure empty `<a id/name>` anchors become invisible jump targets and hash-only contents links scroll inside the reader; 2026-12-29. 2.0.6 resolved local relative-path images through the host's file resource and authenticated `/api/file` route; 2.0.5 added host-safe chrome layering, collapse/expand visibility tracking, keyboard host-overlay gating and selection quote into the composer; 2.0.4 added multi-instance chrome scoping for split/floating panes; DSH 0.4.0-rc.1 compatibility in 2.0.3; otherwise the 2.0.2 from-scratch rewrite + extended math syntax + top toolbar & KaTeX 0.18.7 alignment). User documentation lives in [README.zh.md](../README.zh.md) (primary) and [README.md](../README.md). The implementation contract is [SPEC.md](SPEC.md).
+> Status: 2.0.8 (outline headings keep inert formula placeholders and typeset them through `hydrateMath` when the panel opens; selection quotes restore formula source from `data-v2-tex` as `$…$` / `$$…$$` instead of KaTeX glyph text; 2027-01-01. 2.0.7 made pure empty `<a id/name>` anchors invisible jump targets and scrolled hash-only contents links inside the reader; 2.0.6 resolved local relative-path images through the host's file resource and authenticated `/api/file` route; 2.0.5 added host-safe chrome layering, collapse/expand visibility tracking, keyboard host-overlay gating and selection quote into the composer; 2.0.4 added multi-instance chrome scoping for split/floating panes; DSH 0.4.0-rc.1 compatibility in 2.0.3; otherwise the 2.0.2 from-scratch rewrite + extended math syntax + top toolbar & KaTeX 0.18.7 alignment). User documentation lives in [README.zh.md](../README.zh.md) (primary) and [README.md](../README.md). The implementation contract is [SPEC.md](SPEC.md).
 
 ## Why a rewrite
 
@@ -22,7 +22,7 @@ props.content.text
    │  (settled text: parse in useLayoutEffect; streaming: trailing 160 ms, max wait 420 ms)
    ▼
 parseDocument(text) ──► { blocks: [{ id, index, type, html, text, level?, lang? }],
-                           headings: [{ id, level, text, blockIndex }],
+                           headings: [{ id, level, text, html, blockIndex }],
                            stats: { words, cjk, units, minutes } }
    │
    ├─► React.memo(BlockList): one <div class="v2-block" data-v2-block-index/type/block-id>
@@ -32,7 +32,7 @@ parseDocument(text) ──► { blocks: [{ id, index, type, html, text, level?, 
    │                └─ queue → idle 380 ms → re-sort by live viewport → pumpHydration in ≤5 ms slices (≤1 heavy block/slice)
    │                        └─ hydrateBlock(el, block) → KaTeX / highlight.js / copy button (once)
    │
-   ├─► headings ──► OutlinePanel (fixed portal); second IntersectionObserver marks activeId
+   ├─► headings ──► OutlinePanel (fixed portal) ──► hydrateMath(panel) on open; second IntersectionObserver marks activeId
    ├─► stats    ──► .v2-stats in the hero
    └─► findMatches(blocks, query) ──► SearchPanel + jump/flash (getBoundingClientRect + scrollTo)
 ```
@@ -98,7 +98,9 @@ Each reader and its portalled chrome roots also carry a stable `data-v2-instance
 
 The session-scoped `sidebar.right.tab.document` slot passes the standard `inputActions` prop to `Reader`. The reader adds only the selection surface: after a reader selection finishes (pointerup, selectionchange, keyup or programmatic change), it measures the range and portals a fixed `.v2-quote-action` pill to `document.body` (`data-v2-quote-action`, z-index 64, same instance theme scope). The pill is shown only when the selection is non-empty and both endpoints are inside this instance's `.v2-blocks`; selections starting/ending on buttons, copy controls or code-language labels are rejected. It positions relative to the endpoint rects and pane/viewport (forward: below the last line, right-aligned; backward: above the first line, left-aligned, flipping when space is short). It hides on Escape, outside pointerdown, scroll, resize, pane collapse, empty document or document switch.
 
-On click the selection is re-read live (so a streaming reparse or focus change cannot quote stale text) and passed to `inputActions.insertQuote(text)` — the same host API used by DSH's native chat selection action. That inserts a native Lexical QuoteNode, preserves the existing draft, focuses the composer, supports one-step undo and serializes lines as `> …` on send. The reader never writes composer DOM and never uses `execCommand`/`setDraft`; on `true` it clears the selection and hides the pill, on `false` it keeps both and shows a toast. Quotes use the visible plain text selected in the article (line breaks and code indentation retained; bold/italic/links/math markup are not reconstructed into Markdown). The feature is feature-detected: without `props.inputActions.insertQuote` the pill is never shown.
+On click the selection is re-read live (so a streaming reparse or focus change cannot quote stale text) and passed to `inputActions.insertQuote(text)` — the same host API used by DSH's native chat selection action. That inserts a native Lexical QuoteNode, preserves the existing draft, focuses the composer, supports one-step undo and serializes lines as `> …` on send. The reader never writes composer DOM and never uses `execCommand`/`setDraft`; on `true` it clears the selection and hides the pill, on `false` it keeps both and shows a toast.
+
+Quote text keeps visible prose, line breaks and code indentation (bold/italic/link markup is not reconstructed), but formulas are not taken from the typeset KaTeX DOM. For each touched top-level block containing `.v2-math-inline` / `.v2-math-block`, `extractSelectionText` clones the block in memory, mirrors the block-local Range onto the clone via child-index paths (normalizing cross-block `setStartBefore`/`setEndAfter` edges to the block itself), widens either edge that falls inside a formula to the whole placeholder, and replaces cloned math placeholders with their `data-v2-tex` source before calling `Range#toString`. Inline formulas become `$…$`; display formulas become standalone `$$…$$` (multiline body on its own lines) surrounded by blank lines so list-nested display math survives blockquote formatting. Blocks without math keep the original direct `Range#toString` path. The feature is feature-detected: without `props.inputActions.insertQuote` the pill is never shown.
 
 ### 6. Search over the plain-text projection
 
@@ -114,9 +116,9 @@ On click the selection is re-read live (so a streaming reparse or focus change c
 | --- | --- |
 | `src/index.js` | Host marker plugin (name + no-op `apply`). No runtime code. |
 | `src/client/index.jsx` | Client entry: registers the `md/markdown` document preview and the `sidebar.right.tab.document` slot, exports `Reader`. |
-| `src/client/parser.js` | `parseDocument` / `findMatches` — markdown-it, math/code placeholders, pure-anchor isolation and invisible targets, in-page link marking, headings, stats, search projection. |
+| `src/client/parser.js` | `parseDocument` / `findMatches` — markdown-it, math/code placeholders, outline heading HTML with inert formula placeholders, pure-anchor isolation and invisible targets, in-page link marking, headings, stats, search projection. |
 | `src/client/images.js` | Local image destination resolver — document-relative joining, URL decoding, and the authenticated `/api/file` route URL (plus alt fallback classification). |
-| `src/client/hydrate.js` | `hydrateBlock` / `isBlockHydrated` — KaTeX (0.18.7), highlight.js, copy button, tolerant TeX repair, batched inline math fit, error containment. |
+| `src/client/hydrate.js` | `hydrateBlock` / `hydrateMath` / `isBlockHydrated` — KaTeX (0.18.7) for article blocks and the outline portal, highlight.js, copy button, tolerant TeX repair, batched inline math fit, error containment. |
 | `src/client/Reader.jsx` | Document shell, parse scheduling, pane visibility/geometry tracking, observers, scroll/jump/search/keyboard state, selection quote state, portals for progress. |
 | `src/client/ui.jsx` | Fixed portal chrome: `FloatingDock` (the top toolbar), `OutlinePanel`, `SearchPanel`, `SettingsPanel`, `Toast`, `QuoteAction`. |
 | `src/client/settings.js` | Themes, defaults, fonts, clamping, localStorage persistence, `buildCssVars`. |
@@ -136,7 +138,7 @@ Runtime evidence (isolated DSH Web :59650 + headless Edge 159, 1440×900, 3 reps
 - Scope is a fast, polished **reader**: outline, search-and-jump, themes, typography, lazy math and code highlighting. v1's annotations, in-document text highlights, selection-to-Agent, custom fonts/themes and current-section label are not part of v2.
 - Local Markdown images depend on the host `file` resource reporting `absolutePath` and on an `http(s)` or `dsh-app://app/` page base. Relative paths join that directory; query/fragment suffixes are ignored; unresolved local paths show alt text until metadata arrives. HTTP(S)/data images stay browser-loaded, and the reader never reads files itself. Browser load failures after URL resolution still fall back to the browser's normal image presentation (the target lecture's two relative figures were verified through the authenticated route).
 - Only pure empty `<a id/name="…"></a>` anchors are recognized. Non-empty anchors, anchors with `href`/events/styles, `<script>`, and all other raw HTML remain escaped text; there is no general HTML pass-through. A hash-only link targets an element `id` inside the same rendered document; unknown fragments are a no-op. Standalone anchors become an extra zero-height `anchor` block, so a source that supplies both an explicit `<a id>` and a heading does not merge them.
-- Math and code are placeholders until hydrated; without `IntersectionObserver` they are not rendered (DSH Web is Chromium-based and has it).
+- Math and code are placeholders until hydrated; article math waits for `IntersectionObserver` (DSH Web is Chromium-based and has it), while outline math hydrates synchronously when the panel opens. Outline heading HTML carries inert placeholders from parse time, so opening the outline never runs KaTeX during parse.
 - `content-visibility` block heights are estimates until first measurement. They are content-aware (font size, line height, column width, text length, code lines, list items, table rows) so drift is small, but quick jumps into unmeasured regions can still let the scrollbar or progress settle slightly; outline/search jumps are corrected once after settling.
 - Search is literal and per block: no regex, no cross-block phrase, no inline highlight. Matches inside code/math raw text count; link destinations and HTML attributes do not.
 - Unknown fenced-code languages are left as plain text. Copy depends on `navigator.clipboard`.

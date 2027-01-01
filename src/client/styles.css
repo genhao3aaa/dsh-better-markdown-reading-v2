@@ -1804,6 +1804,30 @@
 .v2-outline-level-5 { padding-left: 53px; font-size: 12.5px; }
 .v2-outline-level-6 { padding-left: 60px; color: var(--v2-muted, #6b6257); font-size: 12.5px; }
 
+/* Outline formulas are typeset inside the portalled panel, outside .v2-reader. */
+.v2-panel-outline .v2-outline-item .v2-math-inline {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0 0.08em;
+  overflow: visible;
+  vertical-align: baseline;
+  white-space: nowrap;
+  font-size: 1em;
+}
+
+.v2-panel-outline .v2-outline-item .v2-math-inline .katex {
+  font-size: 1.06em;
+  color: inherit;
+}
+
+.v2-panel-outline .v2-outline-item .v2-math-inline.v2-math-fallback {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--v2-code-font, ui-monospace, monospace);
+  font-size: 0.9em;
+}
+
 .v2-outline-empty {
   margin: 0;
   padding: 28px 16px;
