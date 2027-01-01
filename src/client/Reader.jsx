@@ -26,7 +26,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { parseDocument, findMatches } from './parser.js'
-import { hydrateBlock, isBlockHydrated, refreshMathFit } from './hydrate.js'
+import { hydrateBlock, isBlockHydrated, normalizeCompatibilityTex, refreshMathFit } from './hydrate.js'
 import {
   DEFAULT_SETTINGS, buildCssVars, getTheme, loadSettings, nextTheme, normalizeSettings, saveSettings,
 } from './settings.js'
@@ -343,7 +343,7 @@ const QUOTE_MATH_SELECTOR = '.v2-math-inline, .v2-math-block'
  * delimiters sit on their own lines, matching DSH's own range-to-Markdown).
  */
 function formatQuotedMath(tex, display) {
-  const raw = String(tex == null ? '' : tex).trim()
+  const raw = normalizeCompatibilityTex(tex).trim()
   if (!raw) return ''
   if (display) {
     // Display formulas are visually blocks even when the source nests them in

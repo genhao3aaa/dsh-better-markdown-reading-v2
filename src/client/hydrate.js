@@ -115,6 +115,19 @@ const KATEX_OPTIONS = {
   },
 }
 
+/**
+ * Normalize compatibility shorthands that show up in exported chemistry notes
+ * but are not built-in TeX/KaTeX commands. `\heat` above a reaction arrow is
+ * the standard heating shorthand, so render it as Δ. A negative lookahead keeps
+ * longer command names (e.g. `\heating`) untouched. The same normalization is
+ * used when quoting formulas so the host chat can render them too.
+ * @param {string} tex authored TeX
+ * @returns {string} TeX that KaTeX and the host chat parser understand
+ */
+export function normalizeCompatibilityTex(tex) {
+  return String(tex == null ? '' : tex).replace(/\\heat(?![A-Za-z])/g, '\\Delta')
+}
+
 // Some notes contain slightly malformed TeX that MathJax/generic LaTeX engines
 // accept. KaTeX is stricter; on a parse error retry after two safe repairs:
 //  - double superscript with a prime: F^-'  -> F^{-'}
@@ -134,6 +147,7 @@ function hydrateMathNode(node) {
     node.classList.add('is-hydrated', 'v2-math-fallback')
     return
   }
+  const renderTex = normalizeCompatibilityTex(tex)
   const options = Object.assign({}, KATEX_OPTIONS, { displayMode })
   const finish = repaired => {
     node.classList.add('is-hydrated')
@@ -145,12 +159,12 @@ function hydrateMathNode(node) {
     scheduleMathFit(node)
   }
   try {
-    katex.render(tex, node, options)
+    katex.render(renderTex, node, options)
     finish(false)
   } catch (_) {
     let fixed = ''
-    try { fixed = repairMathTex(tex) } catch (__) {}
-    if (fixed && fixed !== tex) {
+    try { fixed = repairMathTex(renderTex) } catch (__) {}
+    if (fixed && fixed !== renderTex) {
       try {
         katex.render(fixed, node, options)
         finish(true)

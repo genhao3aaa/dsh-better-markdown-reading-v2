@@ -1754,6 +1754,7 @@ check('selection quote hands reader text to the host composer via inputActions.i
   assert.match(readerSrc, /startEl\.closest\('button, \.v2-copy, \.v2-code-lang'\)/, 'selection starting on code/buttons must be ignored')
   assert.match(readerSrc, /const QUOTE_MATH_SELECTOR = '\.v2-math-inline, \.v2-math-block'/, 'quote selection must locate formula placeholders')
   assert.match(readerSrc, /math\.getAttribute\('data-v2-tex'\)/, 'quoted formulas must read the original TeX attribute')
+  assert.match(readerSrc, /normalizeCompatibilityTex\(tex\)/, 'quoted formulas must normalize compatibility shorthands for the host chat')
   assert.match(readerSrc, /math\.textContent = formatQuotedMath\(tex, display\)/, 'cloned math placeholders must be replaced by TeX before Range#toString')
   assert.match(readerSrc, /rangeTextWithQuotedMath\(partRange, block\)/, 'per-block selection must use the math-aware serializer')
   assert.match(readerSrc, /function widenMathBoundary/, 'partial formula selections must widen to the whole placeholder')
@@ -1834,12 +1835,15 @@ await checkAsync('hydrate.js imports in Node and pure guards are safe on non-DOM
   assert.equal(typeof hydrateApi.hydrateBlock, 'function')
   assert.equal(typeof hydrateApi.isBlockHydrated, 'function')
   assert.equal(typeof hydrateApi.hydrateMath, 'function')
+  assert.equal(typeof hydrateApi.normalizeCompatibilityTex, 'function')
   assert.equal(hydrateApi.isBlockHydrated(null), false)
   assert.equal(hydrateApi.isBlockHydrated({}), false)
   assert.equal(hydrateApi.hydrateBlock(null), false)
   assert.equal(hydrateApi.hydrateMath(null), 0)
   assert.equal(hydrateApi.hydrateMath({}), 0)
-  return 'hydrateBlock(null) false, isBlockHydrated(null/{}) false, hydrateMath(null/{}) 0'
+  assert.equal(hydrateApi.normalizeCompatibilityTex(null), '')
+  assert.equal(hydrateApi.normalizeCompatibilityTex('\\heating'), '\\heating')
+  return 'hydrateBlock(null) false, isBlockHydrated(null/{}) false, hydrateMath(null/{}) 0, normalizeCompatibilityTex(null) empty'
 })
 
 await checkAsync('hydrate math compatibility: mhchem \\ce/\\pu and tolerant repair', async () => {
@@ -1852,7 +1856,14 @@ await checkAsync('hydrate math compatibility: mhchem \\ce/\\pu and tolerant repa
   assert.ok(katex.renderToString('\\ce{H2O + CO2 -> H2CO3}', { throwOnError: true }).length > 1000, 'mhchem ce')
   assert.ok(katex.renderToString('\\pu{123 kJ mol-1}', { throwOnError: true }).length > 500, 'mhchem pu')
   assert.ok(katex.renderToString("\\mathrm F^{-'}", { throwOnError: true }).length > 100)
-  return 'mhchem ce/pu registered; prime and text-underscore repairs'
+  const heatSource = '\\mathrm{NH_4NCO \\xrightarrow{\\heat} H_2N\\!-\\!CO\\!-\\!NH_2}'
+  const heatNormalized = hydrateApi.normalizeCompatibilityTex(heatSource)
+  assert.equal(heatNormalized, '\\mathrm{NH_4NCO \\xrightarrow{\\Delta} H_2N\\!-\\!CO\\!-\\!NH_2}', '\\heat must map to the standard heating symbol \\Delta')
+  assert.ok(katex.renderToString(heatNormalized, { throwOnError: true, output: 'html' }).length > 1000, 'heat arrow formula renders after normalization')
+  let heatFailed = false
+  try { katex.renderToString(heatSource, { throwOnError: true, output: 'html' }) } catch (error) { heatFailed = true }
+  assert.ok(heatFailed, 'the raw \\heat shorthand is indeed undefined in KaTeX (regression fixture)')
+  return 'mhchem ce/pu registered; prime/text-underscore repairs; \\heat shorthand normalizes to \\Delta'
 })
 
 await checkAsync('katex is pinned to 0.18.7, the version that matches the host KaTeX CSS', async () => {

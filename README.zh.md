@@ -6,7 +6,7 @@
 
 v2 不是一个叠在宿主渲染器上的主题插件。它用 `markdown-it` 把文档解析成顶层块，只渲染轻量块外壳，把 KaTeX 公式和 highlight.js 代码高亮推迟到块接近视口时才做。目标很直接：**打开快、滚动稳、排版耐看**。v1 的批注、问 Agent 等不在 v2 范围内；v2 的顶部工具栏只保留目录、搜索、主题、设置与字号快捷按钮，目录里的标题公式也会正常排版。
 
-- 当前版本：**2.0.8**（DSH 0.3.x–0.4.x，已在 0.4.0-rc.1 上验证；`engines.dsh` 为 `>=0.3.0-rc.1 <0.5.0-0`；2.0.8 修复目录中公式显示为原始 TeX、以及划词引用含公式文本时丢失原始 LaTeX 的问题；2.0.7 修复 `<a id="…"></a>` 锚点文字外露并接通文内跳转）
+- 当前版本：**2.0.9**（DSH 0.3.x–0.4.x，已在 0.4.0-rc.1 上验证；`engines.dsh` 为 `>=0.3.0-rc.1 <0.5.0-0`；2.0.9 将化学笔记中未定义的 `\heat` 简写归一为 `\Delta`，修复含 `\mathrm` 与加热箭头的公式回退为原始 TeX 的问题；2.0.8 修复目录中公式显示为原始 TeX、以及划词引用含公式文本时丢失原始 LaTeX 的问题）
 - 许可证：MIT · 零运行时依赖（客户端依赖全部打进 `lib/client.js`）
 - 架构说明：[docs/DESIGN.md](docs/DESIGN.md) · 实现契约：[docs/SPEC.md](docs/SPEC.md)
 
@@ -65,7 +65,7 @@ node scripts/build.mjs --watch   # 监听源码变化并重建
 
 - **公式（KaTeX）**：解析阶段只输出占位符（`data-v2-tex` 带原始 TeX，block 的 `text` 也包含原始 TeX，因此可被全文查找命中）；块进入视口 600 px 内才调用 `katex.render`，输出 HTML + `aria-label` 原文；目录面板打开时对其中的标题公式调用 `hydrateMath`，不经过正文的滚动观察器。支持行内 `$…$` / `\(…\)`（也允许 `$ x $` 这种外侧带空格的写法）、块级 `$$…$$`、`\[…\]`、Typora 风格多行 `$ … $`（`$` 独占一行或 `$  公式` 开头、`$` 结束）以及裸 `\begin{equation}` / `\begin{align}` / `\begin{gather}` / `\begin{alignat}` / `align*` 等环境（`multline` 自动映射为 `gathered`，`eqnarray` 映射为 `aligned`）；支持行内 `$$…$$`、多行块公式与转义美元符；像 `$5`、`$x$2` 这类金额/边界写法保持普通文本。KaTeX 固定为 **0.18.7**，与当前宿主页面加载的 KaTeX CSS 版本一致，上下标、分式与 `\varphi_1^{\circ\prime}` 这类带上下标的公式都会使用原版 script 比例（0.16 的 HTML 与宿主 0.18 CSS 类名不匹配，会把上下标放大成 1em）；升级宿主时需同步核对版本。
 - **公式排版与溢出**：行内公式默认 `overflow-x: visible`，短公式不会再出现滚动条；只有实测宽度超出可用行宽 6 px 以上才加 `.is-wide` 启用自身横向滚动。宽度测量在 rAF 中批量读取后统一写入（不占 5 ms 水合时间片），窗口 / 字号 / 版心变化后会重新判定；块级公式保留横向滚动。
-- **化学式与单位（mhchem）**：已装载 KaTeX 的 mhchem 扩展，支持 `\ce{H2O + CO2 -> H2CO3}`、`\pu{123 kJ mol-1}`；对笔记中常见的轻微不合规 TeX 会在解析失败后自动修复重试（`F^-'` 会修成 `F^{-'}` 形式、`\text{PbI_2}` → `\text{PbI\_2}`）；`\label` / `\eqref` / `\ref` / `\nonumber` / `\notag` / `\bm` / `\degree` 等作为兼容宏提供（不维护跨公式编号索引）。仍然无法解析的公式回退显示原始 TeX。
+- **化学式与单位（mhchem）**：已装载 KaTeX 的 mhchem 扩展，支持 `\ce{H2O + CO2 -> H2CO3}`、`\pu{123 kJ mol-1}`；对笔记中常见的轻微不合规 TeX 会在解析失败后自动修复重试（`F^-'` 会修成 `F^{-'}` 形式、`\text{PbI_2}` → `\text{PbI\_2}`）；`\label` / `\eqref` / `\ref` / `\nonumber` / `\notag` / `\bm` / `\degree` 等作为兼容宏提供（不维护跨公式编号索引）。对化学笔记中未定义的 `\heat` 简写会在渲染与划词引用时归一为标准 `\Delta`（加热箭头，例如 `\xrightarrow{\heat}` → `\xrightarrow{\Delta}`），避免整条含 `\mathrm` 的公式回退为原始 TeX；仍然无法解析的公式回退显示原始 TeX。
 - **代码（highlight.js core）**：注册的常见语言包括 javascript、typescript、python、json、bash/shell、xml/html、css、markdown、cpp、c、java、go、rust、sql、yaml、diff 及常见别名（`js`、`ts`、`sh`、`py`、`yml`…）。未知语言保持纯文本；语言标签与 Copy 按钮在块水合时添加。
 - **按需水合**：水合范围固定为视口外 600 px 的观察带。观察器只把命中的块按到视口距离排队（屏幕内块优先）；滚动停下约 380 ms 后，先按当下视口位置重排一次队列（滚动中早已划过的块可能在屏幕外），再以 ≤5 ms 时间片逐个调用 `hydrateBlock`，且每个时间片最多水合一个含公式 / 代码的块（普通文本块可连续水合）；只有用户滚动输入（wheel / touch / 拖动滚动条 / 翻页导航键）才会重置空闲计时，用户输入期间暂停、停稳后补齐；内容可见性测量、滚动锚定或程序化滚动引起的 `scroll` 事件不会阻塞水合；静态打开时立即开始。每个块只水合一次（`isBlockHydrated` 幂等）。水合失败有逐节点 `try/catch`，公式回退成 TeX 原文，代码回退成未高亮代码。
 - **复制**：点击 Copy 复制原始代码文本（不是高亮后的 HTML），成功后按钮显示 `Copied` 并加 `is-copied` 约 1.4 秒；优先用 `navigator.clipboard`，不可用时退回隐藏 `textarea` + `execCommand('copy')`。语言标签显示的是小写语言名（别名会归一到实际高亮语言）。
